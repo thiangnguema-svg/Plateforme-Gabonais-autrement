@@ -6,7 +6,7 @@ Ce guide est écrit pour quelqu'un qui n'est pas informaticien. Comptez environ 
 
 | Service | À quoi il sert | Prix de départ |
 |---|---|---|
-| **GitHub** | Garde le code du site. Le dépôt `gabonais-autrement` est déjà prêt. | Gratuit |
+| **GitHub** | Garde le code du site. Le dépôt `Plateforme-Gabonais-autrement` est déjà prêt. | Gratuit |
 | **Neon** ([neon.com](https://neon.com)) | La base de données : comptes, profils, projets, dons. | Gratuit (1 Go de données, largement assez pour démarrer) |
 | **Render** ([render.com](https://render.com)) | Fait tourner le site et le rend accessible sur Internet. | Gratuit (le site « s'endort » après 15 minutes sans visite et met environ une minute à se réveiller), ou **7 $ par mois** pour un site toujours éveillé |
 | **Un nom de domaine** (facultatif) | Une adresse comme `gabonais-autrement.org`. | Environ 10 à 20 € par an |
@@ -28,8 +28,8 @@ Les tables sont créées automatiquement au premier démarrage du site.
 ## Étape 2 : mettre le site en ligne (Render)
 
 1. Allez sur [render.com](https://render.com), cliquez sur **Get Started** et inscrivez-vous avec votre compte GitHub.
-2. Autorisez Render à voir le dépôt `gabonais-autrement` quand il le demande.
-3. Cliquez sur **New +** puis **Web Service**, et choisissez le dépôt `gabonais-autrement`.
+2. Autorisez Render à voir le dépôt `Plateforme-Gabonais-autrement` quand il le demande.
+3. Cliquez sur **New +** puis **Web Service**, et choisissez le dépôt `Plateforme-Gabonais-autrement`.
 4. Remplissez :
    - **Name** : `gabonais-autrement`
    - **Region** : Frankfurt (EU Central)
