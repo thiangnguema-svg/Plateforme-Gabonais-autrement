@@ -8,8 +8,14 @@ async function openDb({ url = process.env.DATABASE_URL, dataDir = process.env.PG
   let query, close;
   if (url) {
     const { Pool } = require('pg');
-    const ssl = /localhost|127\.0\.0\.1/.test(url) || /sslmode=disable/.test(url) ? false : { rejectUnauthorized: false };
-    const pool = new Pool({ connectionString: url, ssl, max: 5 });
+    // Connexion chiffrée avec vérification du certificat (Neon, Supabase, Render ont des certificats valides).
+    // Le paramètre sslmode de l'adresse est retiré : c'est l'option ssl ci-dessous qui fait foi
+    // (évite l'avertissement de la bibliothèque pg sur le sens futur de sslmode=require).
+    const local = /localhost|127\.0\.0\.1/.test(url) || /sslmode=disable/.test(url);
+    const u = new URL(url);
+    ['sslmode', 'uselibpqcompat'].forEach(k => u.searchParams.delete(k));
+    const ssl = local ? false : { rejectUnauthorized: process.env.PGSSL_NO_VERIFY !== 'true' };
+    const pool = new Pool({ connectionString: u.toString(), ssl, max: 5 });
     query = async (sql, params = []) => (await pool.query(sql, params)).rows;
     close = () => pool.end();
     var exec = async sql => { await pool.query(sql); };
