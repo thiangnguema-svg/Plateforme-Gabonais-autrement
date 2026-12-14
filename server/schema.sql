@@ -141,3 +141,42 @@ CREATE TABLE IF NOT EXISTS donations (
 );
 CREATE INDEX IF NOT EXISTS donations_project ON donations(project_id, status);
 CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
+-- Événements (proposés par les membres ou par l'équipe) ; publiés après validation (clé de modération event:<id>)
+CREATE TABLE IF NOT EXISTS events (
+  id TEXT PRIMARY KEY,
+  user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  titre TEXT NOT NULL,
+  type TEXT NOT NULL DEFAULT '',
+  descr TEXT NOT NULL DEFAULT '',
+  intervenants TEXT NOT NULL DEFAULT '',
+  starts_at TIMESTAMPTZ NOT NULL,
+  duration_min INTEGER NOT NULL DEFAULT 90,
+  seed BOOLEAN NOT NULL DEFAULT false,
+  exemple BOOLEAN NOT NULL DEFAULT false,
+  data JSONB NOT NULL DEFAULT '{}',
+  lien TEXT NOT NULL DEFAULT '',
+  zoom_meeting_id TEXT,
+  zoom_join_url TEXT,
+  zoom_start_url TEXT,
+  zoom_password TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Chaque clic sur « Rejoindre » (demande de connexion)
+CREATE TABLE IF NOT EXISTS event_joins (
+  id BIGSERIAL PRIMARY KEY,
+  user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  event_id TEXT NOT NULL,
+  at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Participants réellement connectés, signalés par Zoom
+CREATE TABLE IF NOT EXISTS zoom_participants (
+  id BIGSERIAL PRIMARY KEY,
+  event_id TEXT NOT NULL,
+  participant_uuid TEXT NOT NULL DEFAULT '',
+  user_name TEXT NOT NULL DEFAULT '',
+  email TEXT NOT NULL DEFAULT '',
+  joined_at TIMESTAMPTZ,
+  left_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS event_joins_ev ON event_joins(event_id);
+CREATE INDEX IF NOT EXISTS zoom_participants_ev ON zoom_participants(event_id);

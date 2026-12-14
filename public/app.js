@@ -2,7 +2,7 @@
 'use strict';
 
 /* ---------- Contenus (chargés depuis /api/content) ---------- */
-let PROVINCES = [], DISPO = {}, EVENTS = [], PROGRAMME = [], MEDIA = [], DOCS = [], DATA = [], CONTRIB_TYPES = [], NEWS_CATS = [];
+let PROVINCES = [], DISPO = {}, EVENTS = [], EVENT_TYPES = [], MEDIA = [], DOCS = [], DATA = [], CONTRIB_TYPES = [], NEWS_CATS = [];
 let CONFIG = { paymentLive: false, mailConfigured: false };
 let PROJECTS = [];
 
@@ -209,7 +209,7 @@ function vAccueil(){
 
   <section class="wrap section">
     <div class="shead"><div><p class="eyebrow yellow">Événements virtuels</p><h2>Débattre, contribuer, produire ensemble</h2></div><a class="link" href="#evenements">Tout l'agenda →</a></div>
-    <div class="grid g2">${EVENTS.slice(0,2).map(evCard).join('')}</div>
+    <div class="grid g2">${upcoming().slice(0,2).map(evCard).join('') || '<p class="muted">Les prochains événements seront annoncés ici.</p>'}</div>
   </section>
 
   <section class="wrap section" style="padding-bottom:88px">
@@ -220,16 +220,33 @@ function vAccueil(){
   </section>`;
 }
 
+/* Dates des événements, affichées à l'heure de Libreville */
+const TZ = 'Africa/Libreville';
+const evParts = e => { const d = new Date(e.start);
+  return { j: d.toLocaleDateString('fr-FR', {day:'numeric', timeZone:TZ}), m: d.toLocaleDateString('fr-FR', {month:'short', timeZone:TZ}),
+    jour: d.toLocaleDateString('fr-FR', {weekday:'long', day:'numeric', month:'long', year:'numeric', timeZone:TZ}),
+    h: d.toLocaleTimeString('fr-FR', {hour:'2-digit', minute:'2-digit', timeZone:TZ}).replace(':', ' h '),
+    fin: new Date(d.getTime() + e.duree * 60000).toLocaleTimeString('fr-FR', {hour:'2-digit', minute:'2-digit', timeZone:TZ}).replace(':', ' h ') }; };
+const evState = e => { const s = new Date(e.start).getTime(), f = s + e.duree * 60000, n = Date.now();
+  return n > f + 30 * 60000 ? 'passe' : n >= s ? 'direct' : n >= s - 30 * 60000 ? 'ouvert' : 'avenir'; };
+const published = () => EVENTS.filter(e => e.publie);
+const upcoming = () => published().filter(e => evState(e) !== 'passe');
+function evAction(e, big){
+  const st = evState(e), reg = S.evReg.includes(e.id);
+  if(!e.publie) return '';
+  if(st === 'passe') return `<span class="chip">Terminé</span>`;
+  if(st === 'direct' || st === 'ouvert') return `<button class="btn ${st === 'direct' ? 'dark' : 'primary'}${big ? ' block' : ''}" data-act="evjoin" data-v="${esc(e.id)}">${st === 'direct' ? 'Rejoindre le direct' : 'Entrer dans la salle'}</button>`;
+  return `<button class="btn ${reg?'ghost':'primary'}${big ? ' block' : ''}" data-act="evreg" data-v="${esc(e.id)}" aria-pressed="${reg}">${reg?ico('check',18,2.2)+' Inscrit':"S'inscrire"}</button>`;
+}
 function evCard(e){
-  const reg = S.evReg.includes(e.id);
+  const d = evParts(e), st = evState(e), live = st === 'direct';
   return `<div class="panel ev">
-    <div class="date" style="background:${e.live?'var(--yellow)':'var(--blue-soft)'};color:${e.live?'var(--on-yellow)':'var(--blue-ink)'}">${esc(e.m)}<b>${esc(e.j)}</b></div>
+    <div class="date" style="background:${live?'var(--yellow)':'var(--blue-soft)'};color:${live?'var(--on-yellow)':'var(--blue-ink)'}">${esc(d.m)}<b>${esc(d.j)}</b></div>
     <div style="display:flex;flex-direction:column;gap:6px;min-width:0;flex:1">
-      <span class="small" style="font-weight:600;color:var(--green)">${esc(e.type)} · ${esc(e.h)}${e.live?' · <span style="color:var(--live)">en direct</span>':''}</span>
-      <strong style="font-family:var(--f-display);font-size:19px;line-height:1.25">${esc(e.titre)}</strong>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
-        ${e.live ? `<a class="btn dark" href="#evenements">Rejoindre le direct</a>` : `<button class="btn ${reg?'ghost':'primary'}" data-act="evreg" data-v="${esc(e.id)}" aria-pressed="${reg}">${reg?ico('check',18,2.2)+' Inscrit':"S'inscrire"}</button>`}
-      </div>
+      <span class="small" style="font-weight:600;color:var(--green)">${esc(e.type)} · ${esc(d.h)}${live?' · <span style="color:var(--live)">en direct</span>':''}${e.exemple ? ' · <span class="muted">exemple</span>' : ''}</span>
+      <a href="#evenement-${esc(e.id)}" style="text-decoration:none"><strong style="font-family:var(--f-display);font-size:19px;line-height:1.25">${esc(e.titre)}</strong></a>
+      <span class="tiny muted">${e.inscrits} inscrit${e.inscrits > 1 ? 's' : ''} · proposé par ${esc(e.porteur)}</span>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;align-items:center">${evAction(e)}<a class="link" href="#evenement-${esc(e.id)}">Détails →</a></div>
     </div></div>`;
 }
 
@@ -662,55 +679,98 @@ function confirmInline(k, msg){
 }
 
 /* ---------- Événements ---------- */
+const EV_STATUTS = {approuve:['Publié','green'], refuse:['Refusé','red'], complements:['Compléments demandés','yellow']};
+function evDetail(e, withBack){
+  const d = evParts(e), st = evState(e);
+  const stChip = st === 'direct' ? '<span class="live"><i></i>EN DIRECT</span>' : st === 'passe' ? '<span class="chip">Terminé</span>' : st === 'ouvert' ? '<span class="chip yellow" style="font-weight:600">La salle est ouverte</span>' : '';
+  return `${withBack ? '<p class="small muted" style="padding-top:24px"><a href="#evenements" style="text-decoration:none">← Tous les événements</a></p>' : ''}
+    <div class="chips" style="align-items:center;margin-top:${withBack ? 16 : 0}px">${stChip}<span class="chip" style="font-weight:600">${esc(e.type)}</span>${e.exemple ? '<span class="chip red" style="font-weight:600">Exemple</span>' : ''}${!e.publie ? `<span class="chip yellow" style="font-weight:600">${esc((EV_STATUTS[e.statut] || ['En attente de validation'])[0])}</span>` : ''}</div>
+    <h2 style="font-size:clamp(26px,3.6vw,36px);margin-top:14px">${esc(e.titre)}</h2>
+    <p class="muted" style="margin-top:8px">${esc(d.jour.charAt(0).toUpperCase() + d.jour.slice(1))} · ${esc(d.h)} – ${esc(d.fin)} (heure de Libreville)${e.intervenants ? ' · Avec ' + esc(e.intervenants) : ''}</p>
+    <div class="video" style="margin-top:20px;flex-direction:column;gap:14px;padding:24px;text-align:center">
+      <span style="width:64px;height:64px;border-radius:99px;background:var(--yellow);color:var(--on-yellow);display:flex;align-items:center;justify-content:center">${ico(st === 'passe' ? 'check' : 'video',26)}</span>
+      <span style="max-width:46ch">${!e.publie ? "Cet événement sera visible de tous après validation par l'équipe." : st === 'passe' ? 'Cet événement est terminé. Le rapport collectif sera publié dans la médiathèque.' : st === 'avenir' ? `La salle en ligne${e.zoom ? ' (Zoom)' : ''} ouvrira 30 minutes avant le début. Inscrivez-vous pour être prévenu.` : e.lienPret ? 'La salle est ouverte : cliquez pour rejoindre la réunion.' : "La salle ouvre bientôt : le lien de connexion n'est pas encore disponible."}</span>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center">${evAction(e)}</div>
+      <div class="ov"><span>${e.inscrits} inscrit${e.inscrits > 1 ? 's' : ''}</span>${e.zoom ? '<span>Réunion Zoom</span>' : ''}</div>
+    </div>
+    ${e.desc ? `<p style="margin-top:20px;font-size:17px;line-height:1.65;max-width:68ch;white-space:pre-line">${esc(e.desc)}</p>` : ''}
+    <p class="small muted" style="margin-top:10px">Proposé par ${esc(e.porteur)}</p>
+    ${e.publie ? `<form id="fContrib" class="panel" data-ev="${esc(e.id)}" style="padding:18px;margin-top:22px">
+      <label for="cTxt" style="font-weight:600">Votre contribution</label>
+      <textarea id="cTxt" rows="3" required maxlength="1000" placeholder="Une idée, une expérience ou une donnée utile au rapport collectif" style="display:block;width:100%;margin-top:8px;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);resize:vertical"></textarea>
+      <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-top:12px">
+        <div class="chips">${CONTRIB_TYPES.map((t,i) => `<label class="opt" style="padding:8px 12px;border-radius:99px"><input type="radio" name="ctype" value="${esc(t)}" ${i===0?'checked':''}> ${esc(t)}</label>`).join('')}</div>
+        <button class="btn dark" type="submit">Publier</button>
+      </div>
+      ${ST.uid ? '' : '<p class="tiny muted" style="margin-top:8px"><a href="#connexion">Connectez-vous</a> pour publier une contribution ou soutenir celles des autres.</p>'}
+    </form>
+    <div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:24px"><h3 style="font-size:20px">Contributions</h3><span class="small muted num" id="cCount"></span></div>
+    <div id="clist" data-ev="${esc(e.id)}" style="display:flex;flex-direction:column;gap:12px;margin-top:12px"></div>` : ''}`;
+}
+function evAside(e){
+  return `<div class="panel" style="padding:22px;border-radius:20px;background:var(--surface);color:var(--fg);border:2px solid var(--yellow)">
+      <p style="color:var(--yellow-ink);font-weight:700;font-size:14px;text-transform:uppercase;letter-spacing:.06em">Rapport collectif</p>
+      <p style="font-family:var(--f-display);font-size:21px;font-weight:700;line-height:1.2;margin-top:6px">Vos contributions deviennent un rapport public.</p>
+      <ol style="list-style:none;padding:0;margin:16px 0 0;display:flex;flex-direction:column;gap:8px;font-size:14px">
+        <li style="display:flex;justify-content:space-between"><span>1. Collecte des contributions</span><span style="color:var(--yellow-ink);font-weight:700">${e && evState(e) === 'passe' ? 'Terminée' : 'En cours'}</span></li>
+        <li style="display:flex;justify-content:space-between;color:var(--ink-band-muted)"><span>2. Synthèse thématique</span><span>À venir</span></li>
+        <li style="display:flex;justify-content:space-between;color:var(--ink-band-muted)"><span>3. Relecture par les participants</span><span>À venir</span></li>
+        <li style="display:flex;justify-content:space-between;color:var(--ink-band-muted)"><span>4. Publication en médiathèque</span><span>À venir</span></li>
+      </ol>
+    </div>
+    ${e && e.programme ? `<div class="panel" style="padding:22px;border-radius:20px"><p style="font-family:var(--f-display);font-weight:700;font-size:18px">Programme</p>
+      <ol style="list-style:none;padding:0;margin:14px 0 0;display:flex;flex-direction:column;gap:12px;font-size:15px">${e.programme.map(([h,t]) => `<li style="display:flex;gap:12px"><span class="num muted" style="flex:0 0 48px">${esc(h)}</span><span>${esc(t)}</span></li>`).join('')}</ol></div>` : ''}
+    <div class="panel" style="padding:22px;border-radius:20px">
+      <p style="font-family:var(--f-display);font-weight:700;font-size:18px">Organiser un événement</p>
+      <p class="small muted" style="margin-top:6px">Membres, associations et partenaires peuvent proposer une conférence, un atelier ou une consultation. L'équipe le valide puis crée la salle en ligne.</p>
+      <a class="btn ghost" style="margin-top:12px" href="#evenements" data-act="propose-ev">Proposer un événement</a>
+    </div>`;
+}
 function vEvenements(){
-  const live = EVENTS[0];
+  const up = upcoming(), past = published().filter(e => evState(e) === 'passe').reverse();
+  const feat = up[0] || past[0];
+  const mine = EVENTS.filter(e => e.uid && e.uid === ST.uid);
   return `<div class="wrap">
     <div class="page-head"><p class="eyebrow yellow">Événements virtuels</p><h1>Débattre, contribuer, produire ensemble</h1><p class="lead muted">Conférences, ateliers et consultations en ligne. Les contributions des participants sont synthétisées dans un rapport public.</p></div>
     <div class="split">
-      <div class="main">
-        <div class="chips" style="align-items:center"><span class="live"><i></i>EN DIRECT</span><span class="chip" style="font-weight:600">${esc(live.type)}</span><span class="small muted">${esc(live.j)} ${esc(live.m)} · ${esc(live.h)} (heure de Libreville)</span></div>
-        <h2 style="font-size:clamp(26px,3.6vw,36px);margin-top:14px">${esc(live.titre)}</h2>
-        <div class="video" style="margin-top:20px"><span style="display:flex;flex-direction:column;align-items:center;gap:10px"><span style="width:64px;height:64px;border-radius:99px;background:var(--yellow);color:var(--on-yellow);display:flex;align-items:center;justify-content:center">${ico('play',26)}</span>Flux vidéo de la conférence</span><div class="ov"><span>Intervenante : Aïcha Mboumba</span><span>Participants en ligne</span></div></div>
-        <form id="fContrib" class="panel" style="padding:18px;margin-top:22px">
-          <label for="cTxt" style="font-weight:600">Votre contribution</label>
-          <textarea id="cTxt" rows="3" required maxlength="1000" placeholder="Une idée, une expérience ou une donnée utile au rapport collectif" style="display:block;width:100%;margin-top:8px;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);resize:vertical"></textarea>
-          <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-top:12px">
-            <div class="chips">${CONTRIB_TYPES.map((t,i) => `<label class="opt" style="padding:8px 12px;border-radius:99px"><input type="radio" name="ctype" value="${esc(t)}" ${i===0?'checked':''}> ${esc(t)}</label>`).join('')}</div>
-            <button class="btn dark" type="submit">Publier</button>
-          </div>
-          ${ST.uid ? '' : '<p class="tiny muted" style="margin-top:8px"><a href="#connexion">Connectez-vous</a> pour publier une contribution ou soutenir celles des autres.</p>'}
-        </form>
-        <div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:24px"><h3 style="font-size:20px">Contributions</h3><span class="small muted num" id="cCount"></span></div>
-        <div id="clist" style="display:flex;flex-direction:column;gap:12px;margin-top:12px"></div>
-      </div>
-      <aside class="side">
-        <div class="panel" style="padding:22px;border-radius:20px;background:var(--surface);color:var(--fg);border:2px solid var(--yellow)">
-          <p style="color:var(--yellow-ink);font-weight:700;font-size:14px;text-transform:uppercase;letter-spacing:.06em">Rapport collectif</p>
-          <p style="font-family:var(--f-display);font-size:21px;font-weight:700;line-height:1.2;margin-top:6px">Vos contributions deviennent un rapport public.</p>
-          <ol style="list-style:none;padding:0;margin:16px 0 0;display:flex;flex-direction:column;gap:8px;font-size:14px">
-            <li style="display:flex;justify-content:space-between"><span>1. Collecte des contributions</span><span style="color:var(--yellow-ink);font-weight:700">En cours</span></li>
-            <li style="display:flex;justify-content:space-between;color:var(--ink-band-muted)"><span>2. Synthèse thématique</span><span>À venir</span></li>
-            <li style="display:flex;justify-content:space-between;color:var(--ink-band-muted)"><span>3. Relecture par les participants</span><span>À venir</span></li>
-            <li style="display:flex;justify-content:space-between;color:var(--ink-band-muted)"><span>4. Publication en médiathèque</span><span>À venir</span></li>
-          </ol>
-        </div>
-        <div class="panel" style="padding:22px;border-radius:20px">
-          <p style="font-family:var(--f-display);font-weight:700;font-size:18px">Programme</p>
-          <ol style="list-style:none;padding:0;margin:14px 0 0;display:flex;flex-direction:column;gap:12px;font-size:15px">${PROGRAMME.map(([h,t]) => `<li style="display:flex;gap:12px"><span class="num muted" style="flex:0 0 48px">${esc(h)}</span><span>${esc(t)}</span></li>`).join('')}</ol>
-        </div>
-        <div class="panel" style="padding:22px;border-radius:20px">
-          <p style="font-family:var(--f-display);font-weight:700;font-size:18px">Organiser un événement</p>
-          <p class="small muted" style="margin-top:6px">Associations, partenaires et membres peuvent proposer une conférence ou un atelier.</p>
-          <a class="btn ghost" style="margin-top:12px" href="#apropos">Contacter l'équipe</a>
-        </div>
-      </aside>
+      <div class="main">${feat ? evDetail(feat) : '<div class="empty"><strong>Aucun événement programmé pour l\'instant.</strong><p class="muted" style="margin-top:6px">Proposez le premier avec le formulaire ci-dessous.</p></div>'}</div>
+      <aside class="side">${evAside(feat)}</aside>
     </div>
-    <section style="padding-bottom:88px"><h2 style="font-size:28px;margin-bottom:20px">Prochains événements</h2><div class="grid g2">${EVENTS.slice(1).map(evCard).join('')}</div></section>
+    ${up.length > 1 ? `<section><h2 style="font-size:28px;margin-bottom:20px">Prochains événements</h2><div class="grid g2">${up.slice(1).map(evCard).join('')}</div></section>` : ''}
+    ${past.length && feat !== past[0] ? `<section style="margin-top:40px"><h2 style="font-size:24px;margin-bottom:16px">Événements passés</h2><div class="grid g2">${past.slice(0,6).map(evCard).join('')}</div></section>` : ''}
+    ${evProposeForm(mine)}
   </div>`;
+}
+function evProposeForm(mine){
+  const min = new Date(Date.now() + 2 * 3600000), pad = n => String(n).padStart(2, '0');
+  const minStr = `${min.getFullYear()}-${pad(min.getMonth()+1)}-${pad(min.getDate())}T${pad(min.getHours())}:00`;
+  return `<section id="proposer-ev" class="panel" style="margin-block:56px 88px;padding:28px;border-radius:22px">
+      <p class="eyebrow">Vous organisez un événement ?</p>
+      <h2 style="font-size:30px;margin-top:8px">Proposer un événement</h2>
+      <p class="muted" style="margin-top:8px;max-width:62ch">L'équipe de modération vérifie votre proposition. Une fois validé, l'événement est publié avec sa salle en ligne${CONFIG.zoom ? ' Zoom, créée automatiquement' : ''}, et les membres peuvent s'inscrire.</p>
+      ${ST.uid ? '' : `<div class="notice warn" style="margin-top:16px"><a href="#connexion">Connectez-vous</a> ou <a href="#inscription">créez votre profil</a> pour proposer un événement.</div>`}
+      <form id="fEvent" class="grid" style="grid-template-columns:repeat(auto-fit,minmax(240px,1fr));margin-top:20px">
+        <label class="field" style="grid-column:1/-1">Titre<input id="evTitre" required maxlength="160" placeholder="ex. Atelier : financer son projet agricole"></label>
+        <label class="field">Format<select id="evType">${EVENT_TYPES.map(t => `<option>${esc(t)}</option>`).join('')}</select></label>
+        <label class="field">Date et heure de début <span class="hint">heure de votre appareil</span><input id="evStart" type="datetime-local" required min="${minStr}"></label>
+        <label class="field">Durée<select id="evDuree"><option value="60">1 heure</option><option value="90" selected>1 h 30</option><option value="120">2 heures</option><option value="180">3 heures</option></select></label>
+        <label class="field">Intervenants <span class="hint">facultatif</span><input id="evInter" maxlength="300" placeholder="ex. Awa Ndong, agronome"></label>
+        <label class="field" style="grid-column:1/-1">Description<textarea id="evDesc" rows="4" required maxlength="3000" placeholder="Objectif, public visé, déroulé"></textarea></label>
+        <div style="grid-column:1/-1;display:flex;gap:12px;align-items:center;flex-wrap:wrap"><button class="btn primary" type="submit">Envoyer pour validation</button></div>
+      </form>
+      ${mine.length ? `<h3 style="font-size:20px;margin-top:28px">Mes événements proposés</h3><div style="display:flex;flex-direction:column;gap:10px;margin-top:12px">${mine.map(e => { const d = EV_STATUTS[e.statut];
+        return `<div class="panel" style="padding:16px;display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center"><div style="min-width:0;flex:1 1 260px"><a href="#evenement-${esc(e.id)}" style="font-weight:600">${esc(e.titre)}</a><p class="tiny muted" style="margin-top:2px">${esc(evParts(e).jour)} · ${esc(evParts(e).h)}${e.note ? ` · Note de l'équipe : ${esc(e.note)}` : ''}</p></div><div style="display:flex;gap:10px;align-items:center">${d ? `<span class="chip ${d[1]}" style="font-weight:600">${d[0]}</span>` : '<span class="chip" style="font-weight:600;background:var(--blue-soft);color:var(--blue-ink)">En attente de validation</span>'}${!e.publie ? `<button class="del" data-act="delev" data-v="${esc(e.id)}">Retirer</button>` : ''}</div></div>`; }).join('')}</div>` : ''}
+    </section>`;
+}
+function vEvenement(id){
+  const e = EVENTS.find(x => x.id === id);
+  if(!e) return `<div class="wrap page-head" style="padding-bottom:88px"><h1>${ST.status === 'loading' ? 'Chargement…' : 'Événement introuvable'}</h1><p class="lead muted">${ST.status === 'loading' ? '' : `Cet événement n'existe pas ou n'est pas encore publié. <a class="link" href="#evenements">Voir les événements</a>`}</p></div>`;
+  return `<div class="wrap"><div class="split" style="padding-top:0"><div class="main">${evDetail(e, true)}</div><aside class="side" style="padding-top:60px">${evAside(e)}</aside></div></div>`;
 }
 function renderContribs(){
   if(!$('#clist')) return;
-  const list = S.contribs.filter(c => c.ev === EVENTS[0].id).sort((a,b) => b.votes - a.votes || String(b.at).localeCompare(String(a.at)));
+  const ev = $('#clist').dataset.ev;
+  const list = S.contribs.filter(c => c.ev === ev).sort((a,b) => b.votes - a.votes || String(b.at).localeCompare(String(a.at)));
   const tone = {Idée:'green',Témoignage:'yellow',Donnée:'blue',Recommandation:'green'};
   $('#cCount').textContent = list.length + ' contribution' + (list.length>1?'s':'');
   $('#clist').innerHTML = list.length ? list.map(c => `<article class="panel contrib">
@@ -765,7 +825,7 @@ const ATABS = [['tout','Tout'],['inscription','Inscriptions'],['contribution','C
 function activityItems(){
   const items = [];
   MEMBERS.filter(m => m.visible).forEach(m => items.push({type:'inscription', uid:m.uid, at:m.joined || m.at, html:`a rejoint la communauté${m.metier ? ' · ' + esc(m.metier) : ''}${m.ville ? ' à ' + esc(m.ville) : ''}`}));
-  S.contribs.forEach(c => { const ev = EVENTS.find(e => e.id === c.ev); items.push({type:'contribution', uid:c.uid, at:c.at, html:`a contribué à <a href="#evenements">${esc(ev ? ev.titre.split(':')[0] : 'un événement')}</a> · ${esc(c.type)}`, quote:c.txt}); });
+  S.contribs.forEach(c => { const ev = EVENTS.find(e => e.id === c.ev); items.push({type:'contribution', uid:c.uid, at:c.at, html:`a contribué à <a href="#evenement-${esc(c.ev)}">${esc(ev ? ev.titre.split(':')[0] : 'un événement')}</a> · ${esc(c.type)}`, quote:c.txt}); });
   S.news.forEach(n => items.push({type:'lien', uid:n.uid, at:n.at, html:`a partagé un lien : ${/^https?:\/\//i.test(n.url || '') ? `<a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer nofollow ugc">${esc(n.titre)}</a>` : esc(n.titre)}`}));
   ENG.forEach(e => { const p = PROJECTS.find(x => x.id === e.projet); if(!p) return;
     items.push({type:'accompagnement', uid:e.uid, at:e.at, html:`propose d'accompagner <a href="#projet-${esc(p.id)}">${esc(p.titre)}</a> · ${esc(e.besoin)}${e.format ? ' · ' + esc(e.format) : ''}`, quote: ST.admin ? (PROPS[e.id] || '') : '', priv: ST.admin}); });
@@ -839,9 +899,10 @@ function adminQueues(){
   const aides = ENG.map(e => ({...e, key:'eng:' + e.id}));
   const profils = PROFILS.map(m => ({...m, key:'membre:' + m.uid}));
   const contenus = [...S.contribs.map(c => ({kind:'contrib', ...c, key:'contrib:' + c.id})), ...S.news.map(l => ({kind:'lien', ...l, key:'lien:' + l.id}))];
-  [subs, aides, profils, contenus].forEach(l => l.sort(desc));
+  const events = EVENTS.filter(e => e.uid).map(e => ({...e, key:'event:' + e.id, at:e.start}));
+  [subs, aides, profils, contenus, events].forEach(l => l.sort(desc));
   const todo = (l, done) => l.filter(x => !done.includes(modStatus(x.key)));
-  return {subs, aides, profils, contenus, todo:{projets:todo(subs, ['approuve','refuse','complements']), aides:todo(aides, ['accepte','decline']), profils:todo(profils, ['verifie','masque']), contenus:todo(contenus, ['approuve','masque'])}};
+  return {subs, aides, profils, contenus, events, todo:{events:todo(events, ['approuve','refuse','complements']), projets:todo(subs, ['approuve','refuse','complements']), aides:todo(aides, ['accepte','decline']), profils:todo(profils, ['verifie','masque']), contenus:todo(contenus, ['approuve','masque'])}};
 }
 function vAdmin(){
   if(!ST.admin) return `<div class="wrap page-head" style="padding-bottom:88px"><p class="eyebrow">Administration</p><h1>Accès réservé</h1><p class="lead muted">${ST.status === 'loading' ? 'Vérification de vos droits…' : "Cet espace est réservé aux administrateurs de la plateforme."}</p><a class="btn primary" style="margin-top:20px" href="${ST.uid ? '#accueil' : '#connexion'}">${ST.uid ? "Retour à l'accueil" : 'Se connecter'}</a></div>`;
@@ -867,7 +928,7 @@ function renderAdmin(){
   const notes = {}; document.querySelectorAll('#adBody textarea[id^="note-"]').forEach(t => notes[t.id] = t.value);
   const Q = adminQueues(), T = Q.todo;
   const pendingDons = (ADSTATS && ADSTATS.donsListe || []).filter(d => d.status === 'en_attente' && d.method === 'vir').length;
-  const tabs = [['bord','Tableau de bord',0],['projets','Projets soumis',T.projets.length],['aides',"Propositions d'aide",T.aides.length],['profils','Profils',T.profils.length],['contenus','Contenus',T.contenus.length],['dons','Dons',pendingDons],['journal','Journal',0]];
+  const tabs = [['bord','Tableau de bord',0],['projets','Projets soumis',T.projets.length],['aides',"Propositions d'aide",T.aides.length],['profils','Profils',T.profils.length],['contenus','Contenus',T.contenus.length],['evenements','Événements',T.events.length],['dons','Dons',pendingDons],['journal','Journal',0]];
   $('#adTabs').innerHTML = tabs.map(([k,l,n]) => `<button class="tab" data-act="adtab" data-v="${k}" aria-pressed="${S.adtab === k}">${l}${n ? ` <span class="num" style="display:inline-block;min-width:22px;padding:0 6px;border-radius:99px;background:var(--yellow);color:var(--on-yellow);font-size:12px;font-weight:700">${n}</span>` : ''}</button>`).join('');
   const pick = (all, todo) => S.adfilter === 'todo' ? todo : all;
   let h = '';
@@ -879,12 +940,14 @@ function renderAdmin(){
       ${tile(T.aides.length,"propositions d'aide",'aides','à accepter ou décliner')}
       ${tile(T.profils.length,'profils à vérifier','profils','vérifier ou masquer de la carte')}
       ${tile(T.contenus.length,'contenus à relire','contenus','contributions et liens publiés')}
+      ${tile(T.events.length,'événements à valider','evenements','proposés par les membres')}
     </div>
     <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr));margin-top:20px">
       <div class="panel" style="padding:22px"><p style="font-family:var(--f-display);font-weight:700;font-size:18px">État de la plateforme</p>
         <dl class="kv" style="margin-top:12px"><dt>Comptes créés</dt><dd class="num">${(ADSTATS && ADSTATS.comptes) || 0}</dd><dt>Profils</dt><dd class="num">${PROFILS.length} dont ${PROFILS.filter(p => p.visible).length} sur la carte</dd><dt>Profils vérifiés</dt><dd class="num">${Q.profils.filter(p => modStatus(p.key) === 'verifie').length}</dd><dt>Projets publiés</dt><dd class="num">${PROJECTS.length} dont ${PROJECTS.filter(p => p.dyn).length} proposés par des membres</dd><dt>Dons reçus</dt><dd class="num">${d.payes} · ${fcfa(d.total)}</dd><dt>Dons en attente</dt><dd class="num">${d.attente}</dd><dt>Essais en mode démo</dt><dd class="num">${d.demo}</dd></dl></div>
       <div class="panel" style="padding:22px"><p style="font-family:var(--f-display);font-weight:700;font-size:18px">Moyens de paiement</p>
         <dl class="kv" style="margin-top:12px">${Object.entries(METHOD_LABEL).map(([k,l]) => `<dt>${l}</dt><dd>${pay[k] ? '<span class="chip green" style="font-weight:600">Actif</span>' : '<span class="chip yellow" style="font-weight:600">Mode démo</span>'}</dd>`).join('')}</dl>
+        <dl class="kv" style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px"><dt>Zoom (création des réunions)</dt><dd>${ADSTATS && ADSTATS.zoom && ADSTATS.zoom.api ? '<span class="chip green" style="font-weight:600">Actif</span>' : '<span class="chip yellow" style="font-weight:600">Non connecté</span>'}</dd><dt>Zoom (suivi des participants)</dt><dd>${ADSTATS && ADSTATS.zoom && ADSTATS.zoom.webhook ? '<span class="chip green" style="font-weight:600">Actif</span>' : '<span class="chip yellow" style="font-weight:600">Non connecté</span>'}</dd></dl>
         <p class="tiny muted" style="margin-top:12px">Un moyen de paiement passe en « Actif » dès que les identifiants du prestataire sont ajoutés dans les réglages de l'hébergeur (voir le guide de mise en ligne).</p></div>
       <div class="panel" style="padding:22px"><p style="font-family:var(--f-display);font-weight:700;font-size:18px">Dernières décisions</p>
         <div style="display:flex;flex-direction:column;gap:10px;margin-top:12px">${JOURNAL.length ? JOURNAL.slice(0,6).map(m => `<p class="small"><strong>${esc(authorName(m.admin_id))}</strong> ${ACTION_LABEL[m.statut] || 'a traité'} ${describeKey(m.key)} <span class="tiny muted">· ${esc(when(m.at))}</span></p>`).join('') : "<p class=\"small muted\">Aucune décision pour l'instant.</p>"}</div>
@@ -929,6 +992,22 @@ function renderAdmin(){
         ${adActions(x.key, [['approuve','Valider','primary'],['masque','Masquer','ghost']])}</article>`; }).join('')}</div>`
       : adEmpty(S.adfilter === 'todo' ? 'Aucun contenu à relire.' : 'Aucun contenu publié.', "Les contributions aux événements et les liens d'actualité sont publiés tout de suite, puis relus ici. Un contenu masqué disparaît du site pour les membres."));
   }
+  if(S.adtab === 'evenements'){
+    const list = pick(Q.events, T.events), st = (ADSTATS && ADSTATS.evStats) || {}, z = (ADSTATS && ADSTATS.zoom) || {};
+    const pubs = EVENTS.filter(e => e.publie).sort((a,b) => String(b.start).localeCompare(String(a.start)));
+    h = `<h2 style="font-size:22px;margin-bottom:12px">Propositions des membres</h2>` + adFilterBar(T.events.length, Q.events.length) + (list.length ? `<div style="display:flex;flex-direction:column;gap:14px">${list.map(e => { const c = CONTACTS[e.uid] || {}, d = evParts(e);
+      return `<article class="panel adcard"><div style="display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:flex-start"><div style="min-width:0"><p class="eyebrow">${esc(e.type)} · ${esc(d.jour)} · ${esc(d.h)} – ${esc(d.fin)}</p><h3 style="font-size:21px;margin-top:4px"><a href="#evenement-${esc(e.id)}" style="text-decoration:none">${esc(e.titre)}</a></h3></div>${statutChip(e.key)}</div>
+        <dl class="kv"><dt>Proposé par</dt><dd>${esc(authorName(e.uid))}${c.email ? ` · <span style="user-select:all">${esc(c.email)}</span>` : ''}${c.tel ? ` · ${esc(c.tel)}` : ''}</dd><dt>Intervenants</dt><dd>${esc(e.intervenants || '—')}</dd><dt>Durée</dt><dd>${e.duree} min</dd></dl>
+        <p style="white-space:pre-line;overflow-wrap:anywhere;background:var(--surface-2);border-radius:10px;padding:12px">${esc(e.desc)}</p>
+        ${decisionLine(e.key)}
+        ${adActions(e.key, [['approuve', z.api ? 'Publier et créer la réunion Zoom' : 'Publier', 'primary'],['complements','Demander des compléments','ghost'],['refuse','Refuser','ghost']])}</article>`; }).join('')}</div>`
+      : adEmpty(S.adfilter === 'todo' ? 'Aucun événement en attente.' : 'Aucun événement proposé.', 'Les événements proposés par les membres depuis la page Événements apparaissent ici. Une fois publiés, ils sont visibles de tous et les membres peuvent s\'inscrire.'));
+    h += `<h2 style="font-size:22px;margin:36px 0 6px">Suivi des inscriptions et des connexions</h2>
+      <p class="small muted" style="margin-bottom:14px">« Demandes de connexion » : clics sur « Rejoindre » par des membres connectés. « Connectés à Zoom » : participants signalés par Zoom${z.webhook ? '' : ' (nécessite le suivi Zoom, voir docs/ZOOM.md)'}.</p>
+      ${pubs.length ? `<div class="panel tbl"><table><thead><tr><th>Date</th><th>Événement</th><th>Inscrits</th><th>Demandes de connexion</th><th>Connectés à Zoom</th><th>Salle en ligne</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${pubs.map(e => { const x = st[e.id] || {}, d = evParts(e), state = evState(e);
+        return `<tr><td class="num" style="white-space:nowrap">${esc(d.j)} ${esc(d.m)} · ${esc(d.h)}${state === 'direct' ? ' <span class="live" style="font-size:11px;padding:2px 8px"><i></i>DIRECT</span>' : ''}</td><td><a href="#evenement-${esc(e.id)}">${esc(e.titre)}</a></td><td class="num">${x.inscrits || 0}</td><td class="num">${x.demandes || 0}${x.demandeurs ? ` <span class="tiny muted">(${x.demandeurs} membre${x.demandeurs > 1 ? 's' : ''})</span>` : ''}</td><td class="num">${x.connexions || 0}${x.enLigne ? ` <span class="chip green" style="font-size:12px">${x.enLigne} en ligne</span>` : ''}</td><td>${x.zoom ? `<span class="chip green" style="font-weight:600">Zoom ${esc(x.zoom)}</span>${x.startUrl ? ` <a class="tiny" href="${esc(x.startUrl)}" target="_blank" rel="noopener noreferrer">Démarrer (hôte)</a>` : ''}` : x.lien ? '<span class="chip blue" style="font-weight:600">Lien manuel</span>' : '<span class="chip yellow" style="font-weight:600">Aucune</span>'}</td><td><button class="btn ghost" data-act="evdetail" data-v="${esc(e.id)}" aria-pressed="${S.evDetail === e.id}">${S.evDetail === e.id ? 'Fermer' : 'Détails'}</button></td></tr>
+        ${S.evDetail === e.id ? `<tr><td colspan="7" style="background:var(--surface-2)">${evAdminDetail(e, x, z)}</td></tr>` : ''}`; }).join('')}</tbody></table></div>` : adEmpty('Aucun événement publié.', 'Les événements publiés et leurs statistiques apparaîtront ici.')}`;
+  }
   if(S.adtab === 'dons'){
     const list = (ADSTATS && ADSTATS.donsListe) || [];
     h = list.length ? `<div class="panel tbl"><table><thead><tr><th>Date</th><th>Projet</th><th>Montant</th><th>Moyen</th><th>Donateur</th><th>Statut</th><th><span class="sr">Action</span></th></tr></thead><tbody>${list.map(d => { const p = PROJECTS.find(x => x.id === d.project_id), st = DON_STATUT[d.status] || [d.status,''];
@@ -943,6 +1022,28 @@ function renderAdmin(){
   $('#adBody').innerHTML = h;
   Object.entries(notes).forEach(([id, v]) => { const t = document.getElementById(id); if(t && v) t.value = v; });
 }
+async function loadEvDetail(id){
+  try{ S.evDetailData = { id, ...(await api('GET', '/api/admin/events/' + encodeURIComponent(id))) }; }
+  catch(e){ S.evDetailData = { id, error: errMsg(e) }; }
+  renderAdmin();
+}
+function evAdminDetail(e, x, z){
+  const D = S.evDetailData && S.evDetailData.id === e.id ? S.evDetailData : null;
+  const fmt = iso => iso ? new Date(iso).toLocaleString('fr-FR', {day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'}) : '—';
+  const list = (title, rows, empty) => `<div style="flex:1 1 280px;min-width:0"><p style="font-weight:700;margin-bottom:8px">${title}</p>${rows.length ? `<ul style="list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;font-size:14px;max-height:280px;overflow:auto">${rows.join('')}</ul>` : `<p class="small muted">${empty}</p>`}</div>`;
+  return `<div style="display:flex;flex-direction:column;gap:16px;padding:8px 0">
+    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end">
+      ${z.api && !x.zoom ? `<button class="btn primary" data-act="evzoom" data-v="${esc(e.id)}">Créer la réunion Zoom</button>` : ''}
+      <label class="field" style="flex:1 1 320px">Lien de connexion manuel <span class="hint">Zoom, Google Meet, Teams… ; utilisé si aucune réunion Zoom n'est créée</span><input id="lien-${esc(e.id)}" type="url" placeholder="https://" value="${esc(x.lien || '')}"></label>
+      <button class="btn ghost" data-act="evlink" data-v="${esc(e.id)}">Enregistrer le lien</button>
+    </div>
+    ${!D ? '<p class="small muted">Chargement du détail…</p>' : D.error ? `<p class="small muted">${esc(D.error)}</p>` : `<div style="display:flex;flex-wrap:wrap;gap:20px">
+      ${list(`Inscrits (${D.inscrits.length})`, D.inscrits.map(r => `<li><strong>${esc(r.nom || 'Sans profil')}</strong> · <span style="user-select:all">${esc(r.email)}</span>${r.tel ? ' · ' + esc(r.tel) : ''} <span class="tiny muted">${esc(fmt(r.at))}</span></li>`), 'Aucun inscrit pour l\'instant.')}
+      ${list(`Demandes de connexion (${D.demandes.length})`, D.demandes.map(r => `<li><strong>${esc(r.nom || r.email || 'Compte supprimé')}</strong> <span class="tiny muted">${esc(fmt(r.at))}</span></li>`), 'Personne n\'a encore cliqué sur « Rejoindre ».')}
+      ${list(`Connectés à Zoom (${D.participants.length})`, D.participants.map(r => `<li><strong>${esc(r.nom || 'Participant')}</strong>${r.email ? ' · ' + esc(r.email) : ''} <span class="tiny muted">${esc(fmt(r.joined))} → ${r.left ? esc(fmt(r.left)) : '<span style="color:var(--green);font-weight:600">en ligne</span>'}</span></li>`), z.webhook ? 'Aucun participant signalé par Zoom.' : 'Le suivi Zoom n\'est pas activé (voir docs/ZOOM.md).')}
+    </div>`}
+  </div>`;
+}
 function describeKey(k){
   const i = k.indexOf(':'), type = k.slice(0, i), id = k.slice(i + 1);
   if(type === 'projet'){ const s = SUBS.find(x => x.id === id); return `le projet « ${esc(s ? s.titre : 'retiré')} »`; }
@@ -951,14 +1052,16 @@ function describeKey(k){
   if(type === 'contrib'){ const c = S.contribs.find(x => x.id === id); return `une contribution${c ? ' de ' + esc(authorName(c.uid)) : ''}`; }
   if(type === 'lien'){ const l = S.news.find(x => x.id === id); return `un lien${l ? ' partagé par ' + esc(authorName(l.uid)) : ''}`; }
   if(type === 'don') return 'un virement';
+  if(type === 'event'){ const e = EVENTS.find(x => x.id === id); return `l'événement « ${esc(e ? e.titre : 'retiré')} »`; }
   return esc(k);
 }
 async function decide(k, statut){
   const noteEl = document.getElementById('note-' + k), note = noteEl ? noteEl.value.trim() : '';
   if((statut === 'complements' || statut === 'refuse') && !note){ toast(statut === 'refuse' ? 'Indiquez dans la note le motif du refus.' : 'Précisez dans la note les compléments attendus.'); if(noteEl) noteEl.focus(); return; }
   try{
-    await api('POST', '/api/admin/moderation', { key:k, statut, note });
+    const r = await api('POST', '/api/admin/moderation', { key:k, statut, note });
     await load();
+    if(k.startsWith('event:') && statut === 'approuve'){ toast(r.zoom === 'cree' ? 'Événement publié et réunion Zoom créée.' : r.zoom === 'erreur' ? "Événement publié, mais Zoom n'a pas pu créer la réunion : réessayez depuis le suivi ou collez un lien." : 'Événement publié. Ajoutez un lien de connexion dans le suivi ci-dessous.'); return; }
     toast({approuve:k.startsWith('projet:') ? 'Projet approuvé et publié.' : 'Contenu validé.', refuse:'Projet refusé.', complements:'Demande de compléments enregistrée.', verifie:'Profil vérifié.', masque:'Élément masqué sur le site.', accepte:'Proposition acceptée.', decline:'Proposition déclinée.'}[statut] || 'Décision enregistrée.');
   }catch(e){ toast(errMsg(e)); }
 }
@@ -1015,7 +1118,7 @@ async function load(){
     try{
       const b = await api('GET', '/api/bootstrap');
       ST.uid = b.me ? b.me.id : null; ST.email = b.me ? b.me.email : ''; ST.admin = !!(b.me && b.me.role === 'admin');
-      PROJECTS = b.projects; MEMBERS = b.members; ENG = b.engagements; MOD = b.moderation;
+      PROJECTS = b.projects; EVENTS = b.events; MEMBERS = b.members; ENG = b.engagements; MOD = b.moderation;
       S.contribs = b.contributions; S.news = b.links; S.names = b.names; S.myVotes = b.myVotes; S.evReg = b.evReg; S.mySubs = b.mySubs;
       S.me = b.profile; S.myContact = b.contact;
       if(ST.admin){
@@ -1036,6 +1139,7 @@ function setChrome(){
   const demo = $('#demo'), ex = PROJECTS.some(p => p.exemple);
   const msgs = [];
   if(ex) msgs.push('Le Fonds Mbolo-Savoir est un vrai projet en préparation, les autres projets sont des exemples');
+  if(EVENTS.some(e => e.exemple && e.publie)) msgs.push("les événements marqués « exemple » servent de démonstration");
   if(!CONFIG.paymentLive) msgs.push('les dons sont en mode démonstration');
   demo.textContent = msgs.join(' · '); demo.hidden = !msgs.length;
   $('#navAdmin').hidden = !ST.admin;
@@ -1050,7 +1154,7 @@ function refreshAll(){
   const typing = document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && document.activeElement.closest('form');
   if(h === 'accueil'){ const y = window.scrollY; $('#app').innerHTML = vAccueil(); window.scrollTo(0, y); }
   if(h === 'competences') renderMembers();
-  if(h === 'evenements') renderContribs();
+  if(h === 'evenements' || h.startsWith('evenement-')){ if(typing) renderContribs(); else { const y = window.scrollY; route(true); window.scrollTo(0, y); } }
   if(h === 'mediatheque') renderMedia();
   if(h === 'activites') renderActivites();
   if(h === 'admin') renderAdmin();
@@ -1073,6 +1177,7 @@ function route(keepScroll){
   if(h.startsWith('projet-')){ v = 'projets'; html = vProjet(h.slice(7)); }
   else if(h.startsWith('reinitialiser=')){ v = ''; html = vReset(h.slice(14)); }
   else if(h.startsWith('don-')){ v = 'projets'; html = vDon(h.slice(4)); }
+  else if(h.startsWith('evenement-')){ v = 'evenements'; html = vEvenement(h.slice(10)); }
   else if(!VIEWS[h]){ v = 'accueil'; html = vAccueil(); }
   else html = VIEWS[h]();
   if(current !== h){ S.insTouched = false; if(S.photoDraft && S.photoDraft.url) URL.revokeObjectURL(S.photoDraft.url); S.photoDraft = undefined; }
@@ -1081,13 +1186,13 @@ function route(keepScroll){
   $('#app').innerHTML = html;
   if(h === 'projets'){ renderPList(); renderMySubs(); }
   if(h === 'competences') renderMembers();
-  if(h === 'evenements') renderContribs();
+  if(h === 'evenements' || h.startsWith('evenement-')) renderContribs();
   if(h === 'mediatheque') renderMedia();
   if(h === 'activites') renderActivites();
   if(h === 'admin') renderAdmin();
   if(h.startsWith('don-')) renderDon(h.slice(4));
   if(h.startsWith('projet-')) updatePayFields();
-  const p = h.startsWith('projet-') && PROJECTS.find(x => x.id === h.slice(7));
+  const p = (h.startsWith('projet-') && PROJECTS.find(x => x.id === h.slice(7))) || (h.startsWith('evenement-') && EVENTS.find(x => x.id === h.slice(10)));
   document.title = (p ? p.titre + ' · ' : TITLES[h] ? TITLES[h] + ' · ' : '') + 'Gabonais Autrement';
   document.querySelectorAll('nav.main a').forEach(a => a.getAttribute('href')==='#'+v ? a.setAttribute('aria-current','page') : a.removeAttribute('aria-current'));
   $('#nav').classList.remove('open'); $('#menuBtn').setAttribute('aria-expanded','false');
@@ -1142,6 +1247,17 @@ document.addEventListener('click', e => {
     case 'pwdshow': { const show = $('#iPwd').type === 'password'; ['#iPwd','#iPwd2'].forEach(s => { if($(s)) $(s).type = show ? 'text' : 'password'; }); t.setAttribute('aria-pressed', show); t.setAttribute('aria-label', show ? 'Masquer le mot de passe' : 'Afficher le mot de passe'); break; }
     case 'phdel': if(S.photoDraft && S.photoDraft.url) URL.revokeObjectURL(S.photoDraft.url); S.photoDraft = null; S.insTouched = true; updatePhotoField(); $('#phMsg').textContent = 'La photo sera retirée quand vous enregistrerez votre profil.'; break;
     case 'copy': navigator.clipboard.writeText(v).then(() => toast('Adresse copiée.')).catch(() => toast("Copie impossible : sélectionnez l'adresse sur la fiche.")); break;
+    case 'evjoin': if(writable()){
+      // Fenêtre ouverte tout de suite (sinon bloquée par le navigateur), puis dirigée vers la réunion
+      const w = window.open('', '_blank');
+      api('POST', `/api/events/${encodeURIComponent(v)}/join`).then(r => { if(w){ w.opener = null; w.location.href = r.url; } else location.href = r.url; load(); })
+        .catch(err => { if(w) w.close(); toast(errMsg(err)); });
+    } break;
+    case 'delev': if(confirmInline('e' + v)) act(() => api('DELETE', '/api/events/' + encodeURIComponent(v)), 'Événement retiré.'); break;
+    case 'propose-ev': if(location.hash === '#evenements'){ e.preventDefault(); $('#proposer-ev').scrollIntoView({behavior:'smooth'}); } else pendingScroll = 'proposer-ev'; break;
+    case 'evdetail': S.evDetail = S.evDetail === v ? null : v; renderAdmin(); if(S.evDetail) loadEvDetail(v); break;
+    case 'evzoom': act(() => api('POST', `/api/admin/events/${encodeURIComponent(v)}/zoom`), 'Réunion Zoom créée.'); break;
+    case 'evlink': { const inp = document.getElementById('lien-' + v); act(() => api('POST', `/api/admin/events/${encodeURIComponent(v)}/link`, { lien: inp ? inp.value.trim() : '' }), 'Lien de connexion enregistré.'); break; }
     case 'evreg': if(writable()) act(async () => { const r = await api('POST', `/api/events/${encodeURIComponent(v)}/register`); toast(r.registered ? 'Inscription confirmée. Le lien de connexion vous sera envoyé.' : 'Inscription annulée.'); }); break;
     case 'contact': toast(ST.uid ? "Ce membre n'a pas rendu ses coordonnées publiques. L'équipe peut vous mettre en relation : écrivez-nous depuis la page À propos." : 'Connectez-vous pour contacter un membre.'); break;
   }
@@ -1217,9 +1333,21 @@ document.addEventListener('submit', async e => {
   if(f.id==='fContrib'){
     if(!writable()) return;
     busy(true);
-    try{ await api('POST', '/api/contributions', { ev:EVENTS[0].id, type:f.querySelector('input[name="ctype"]:checked').value, txt:$('#cTxt').value }); f.reset(); await load(); toast('Contribution publiée.'); }
+    try{ await api('POST', '/api/contributions', { ev:f.dataset.ev, type:f.querySelector('input[name="ctype"]:checked').value, txt:$('#cTxt').value }); f.reset(); await load(); toast('Contribution publiée.'); }
     catch(err){ toast(errMsg(err)); }
     busy(false);
+  }
+  if(f.id==='fEvent'){
+    if(!writable()) return;
+    if(!S.me){ toast('Créez votre profil avant de proposer un événement.'); S.afterLogin = '#evenements'; location.hash = '#inscription'; return; }
+    const start = new Date($('#evStart').value);
+    if(isNaN(start)){ toast("Indiquez la date et l'heure de début."); return; }
+    busy(true);
+    try{
+      await api('POST', '/api/events', { titre:$('#evTitre').value, type:$('#evType').value, start:start.toISOString(), duree:+$('#evDuree').value, intervenants:$('#evInter').value, desc:$('#evDesc').value });
+      f.reset(); await load(); toast("Événement envoyé pour validation. Vous le suivez dans « Mes événements proposés ».");
+      const el = $('#proposer-ev'); if(el) el.scrollIntoView({behavior:'smooth'});
+    }catch(err){ toast(errMsg(err)); busy(false); }
   }
   if(f.id==='fNews'){
     if(!writable()) return;
@@ -1270,8 +1398,8 @@ document.addEventListener('submit', async e => {
 (async () => {
   try{
     const c = await api('GET', '/api/content');
-    ({PROVINCES, DISPO, EVENTS, PROGRAMME, MEDIA, DOCS, DATA, CONTRIB_TYPES, NEWS_CATS} = c);
-    CONFIG = { paymentLive: c.paymentLive, payments: c.payments || {}, mailConfigured: c.mailConfigured, contact: c.contact || '' };
+    ({PROVINCES, DISPO, EVENT_TYPES, MEDIA, DOCS, DATA, CONTRIB_TYPES, NEWS_CATS} = c);
+    CONFIG = { zoom: c.zoom, paymentLive: c.paymentLive, payments: c.payments || {}, mailConfigured: c.mailConfigured, contact: c.contact || '' };
   }catch(e){ ST.status = 'error'; }
   route();
   await load();

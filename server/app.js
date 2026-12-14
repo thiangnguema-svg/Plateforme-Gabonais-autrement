@@ -8,6 +8,7 @@ const { rateLimit } = require('express-rate-limit');
 const C = require('./content');
 const { providerFor, paymentStatus, formActions } = require('./payments');
 const { sendMail, mailConfigured } = require('./mail');
+const zoom = require('./zoom');
 
 const SESSION_DAYS = 30;
 const COOKIE = 'ga_sid';
@@ -18,7 +19,8 @@ const MOD_STATUTS = {
   eng: ['accepte', 'decline'],
   membre: ['verifie', 'masque'],
   contrib: ['approuve', 'masque'],
-  lien: ['approuve', 'masque']
+  lien: ['approuve', 'masque'],
+  event: ['approuve', 'complements', 'refuse']
 };
 const PWD_RULES = [
   [v => v.length >= 8, 'au moins 8 caractères'], [v => /[A-ZÀ-Ý]/.test(v), 'une majuscule'],
@@ -100,7 +102,7 @@ function createApp({ db, config = {} }) {
 
   // Protection CSRF : toute requête qui modifie des données doit porter l'en-tête X-GA (impossible à poser depuis un autre site).
   app.use('/api', (req, res, next) => {
-    if (['GET', 'HEAD', 'OPTIONS'].includes(req.method) || req.path.startsWith('/payments/')) return next();
+    if (['GET', 'HEAD', 'OPTIONS'].includes(req.method) || (req.path.startsWith('/payments/') || req.path === '/zoom/webhook')) return next();
     if (req.get('X-GA') !== '1') return res.status(403).json({ error: 'Requête refusée.' });
     next();
   });
@@ -122,7 +124,7 @@ function createApp({ db, config = {} }) {
   app.get('/api/health', wrap(async (req, res) => { await db.query('SELECT 1'); res.json({ ok: true }); }));
   app.get('/api/content', (req, res) => {
     const pay = paymentStatus();
-    res.json({ PROVINCES: C.PROVINCES, DISPO: C.DISPO, EVENTS: C.EVENTS, PROGRAMME: C.PROGRAMME, MEDIA: C.MEDIA, DOCS: C.DOCS, DATA: C.DATA,
+    res.json({ PROVINCES: C.PROVINCES, DISPO: C.DISPO, EVENT_TYPES: C.EVENT_TYPES, zoom: zoom.configured(), MEDIA: C.MEDIA, DOCS: C.DOCS, DATA: C.DATA,
       CONTRIB_TYPES: C.CONTRIB_TYPES, NEWS_CATS: C.NEWS_CATS, payments: pay, paymentLive: Object.values(pay).some(Boolean), mailConfigured: mailConfigured(), contact: process.env.CONTACT_EMAIL || '' });
   });
 
@@ -131,6 +133,21 @@ function createApp({ db, config = {} }) {
         COALESCE(SUM(d.amount) FILTER (WHERE d.status = 'paye'), 0) AS paye, COUNT(d.id) FILTER (WHERE d.status = 'paye') AS nb
       FROM projects p LEFT JOIN donations d ON d.project_id = p.id GROUP BY p.id ORDER BY p.position, p.created_at`);
     return rows.map(r => ({ ...r.data, id: r.id, dyn: !!r.submission_id, collecte: Number(r.base_collecte) + Number(r.paye), donateurs: Number(r.base_donateurs) + Number(r.nb) }));
+  }
+
+  // Événements publiés : exemples de départ, ou propositions approuvées par un administrateur
+  async function eventsList(uid, admin) {
+    const rows = await db.query(`SELECT e.*, m.statut, m.note,
+        (SELECT COUNT(*) FROM event_registrations r WHERE r.event_id = e.id)::int AS inscrits,
+        p.nom AS porteur
+      FROM events e LEFT JOIN moderation m ON m.key = 'event:' || e.id LEFT JOIN profiles p ON p.user_id = e.user_id
+      ORDER BY e.starts_at`);
+    return rows.filter(e => e.seed || e.statut === 'approuve' || admin || (uid && e.user_id === uid)).map(e => ({
+      id: e.id, titre: e.titre, type: e.type, desc: e.descr, intervenants: e.intervenants, start: iso(e.starts_at), duree: e.duration_min,
+      exemple: e.exemple, programme: e.data.programme || null, porteur: e.porteur || (e.seed ? 'Équipe Gabonais Autrement' : 'Un membre'), uid: e.user_id,
+      publie: e.seed || e.statut === 'approuve', statut: e.seed ? 'approuve' : (e.statut || ''), note: (admin || (uid && e.user_id === uid)) ? (e.note || '') : '',
+      inscrits: e.inscrits, lienPret: !!(e.zoom_join_url || e.lien), zoom: !!e.zoom_meeting_id
+    }));
   }
 
   // ---------- Données de la page (tout ce que voit le visiteur) ----------
@@ -162,7 +179,7 @@ function createApp({ db, config = {} }) {
 
     // Statuts publics (badges « vérifié », « acceptée »…). Les notes ne sont envoyées qu'aux administrateurs.
     const moderation = {};
-    modRows.forEach(m => { if (admin || !m.key.startsWith('projet:')) moderation[m.key] = { statut: m.statut, at: iso(m.at), ...(admin ? { note: m.note, par: m.admin_id } : {}) }; });
+    modRows.forEach(m => { if (admin || !(m.key.startsWith('projet:') || m.key.startsWith('event:'))) moderation[m.key] = { statut: m.statut, at: iso(m.at), ...(admin ? { note: m.note, par: m.admin_id } : {}) }; });
 
     let me = null, profile = null, contact = null, mySubs = [], evReg = [];
     if (uid) {
@@ -182,7 +199,9 @@ function createApp({ db, config = {} }) {
     [...contributions, ...links, ...engagements].forEach(x => { if (names[x.uid]) authorNames[x.uid] = names[x.uid]; });
     if (admin) Object.assign(authorNames, names);
 
-    res.json({ me, profile, contact, mySubs, evReg, myVotes, members, contributions, links, engagements, moderation, names: authorNames, projects: await projectsList() });
+    const events = await eventsList(uid, admin);
+    const visibleEv = new Set(events.filter(e => e.publie || admin).map(e => e.id));
+    res.json({ me, profile, contact, mySubs, evReg, myVotes, events, members, contributions: contributions.filter(c => visibleEv.has(c.ev) || c.uid === uid), links, engagements, moderation, names: authorNames, projects: await projectsList() });
   }));
 
   // ---------- Comptes ----------
@@ -356,7 +375,8 @@ function createApp({ db, config = {} }) {
     needUser(req);
     const b = req.body || {}, txt = str(b.txt, 1000);
     if (!txt) fail(400, 'La contribution est vide.');
-    const ev = C.EVENTS.some(e => e.id === b.ev) ? b.ev : 'assises';
+    const ev = str(b.ev, 80);
+    if (!(await publishedEvent(ev))) fail(404, 'Événement introuvable.');
     const id = newId();
     await db.query('INSERT INTO contributions (id, user_id, event_id, type, txt) VALUES ($1,$2,$3,$4,$5)',
       [id, req.user.id, ev, C.CONTRIB_TYPES.includes(b.type) ? b.type : 'Idée', txt]);
@@ -375,9 +395,51 @@ function createApp({ db, config = {} }) {
     if (!del.length) await db.query('INSERT INTO votes (user_id, contribution_id) VALUES ($1, $2)', [req.user.id, req.params.id]);
     res.json({ voted: !del.length });
   }));
+  async function publishedEvent(id) {
+    return db.one(`SELECT e.* FROM events e LEFT JOIN moderation m ON m.key = 'event:' || e.id WHERE e.id = $1 AND (e.seed OR m.statut = 'approuve')`, [id]);
+  }
+  // Un membre propose un événement : il sera publié après validation
+  app.post('/api/events', json, wrap(async (req, res) => {
+    await needProfile(req, 'Créez votre profil avant de proposer un événement.');
+    const b = req.body || {}, titre = str(b.titre, 160), descr = str(b.desc, 3000);
+    if (!titre || !descr) fail(400, 'Le titre et la description sont obligatoires.');
+    const start = new Date(b.start);
+    if (isNaN(start)) fail(400, 'Indiquez la date et l\'heure de l\'événement.');
+    if (start < new Date(Date.now() + 3600 * 1000)) fail(400, 'La date doit être dans le futur.');
+    const duree = Math.max(15, Math.min(480, Math.round(+b.duree || 90)));
+    const n = await db.one(`SELECT COUNT(*)::int AS n FROM events WHERE user_id = $1 AND created_at > now() - interval '1 day'`, [req.user.id]);
+    if (n.n >= 5) fail(429, 'Vous avez déjà proposé 5 événements aujourd\'hui. Réessayez demain.');
+    const id = newId();
+    await db.query('INSERT INTO events (id, user_id, titre, type, descr, intervenants, starts_at, duration_min) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+      [id, req.user.id, titre, C.EVENT_TYPES.includes(b.type) ? b.type : C.EVENT_TYPES[0], descr, str(b.intervenants, 300), start.toISOString(), duree]);
+    res.status(201).json({ id });
+  }));
+  // Le porteur peut retirer sa proposition tant qu'elle n'est pas publiée ; un administrateur peut toujours retirer un événement
+  app.delete('/api/events/:id', wrap(async (req, res) => {
+    needUser(req);
+    const e = await db.one(`SELECT e.user_id, e.seed, m.statut FROM events e LEFT JOIN moderation m ON m.key = 'event:' || e.id WHERE e.id = $1`, [req.params.id]);
+    if (!e || (!req.isAdmin && (e.user_id !== req.user.id || e.statut === 'approuve'))) fail(404, 'Événement introuvable.');
+    await db.query('DELETE FROM events WHERE id = $1', [req.params.id]);
+    await db.query('DELETE FROM moderation WHERE key = $1', ['event:' + req.params.id]);
+    res.json({ ok: true });
+  }));
+  // Demande de connexion : réservée aux membres connectés, de 30 minutes avant le début à 30 minutes après la fin
+  app.post('/api/events/:id/join', wrap(async (req, res) => {
+    needUser(req);
+    const e = await publishedEvent(req.params.id);
+    if (!e) fail(404, 'Événement introuvable.');
+    const start = new Date(e.starts_at).getTime(), end = start + e.duration_min * 60000, now = Date.now();
+    if (!req.isAdmin && now < start - 30 * 60000) fail(409, 'La salle ouvre 30 minutes avant le début de l\'événement.');
+    if (!req.isAdmin && now > end + 30 * 60000) fail(410, 'Cet événement est terminé.');
+    const url = e.zoom_join_url || e.lien;
+    if (!url) fail(409, 'Le lien de connexion n\'est pas encore disponible. Réessayez un peu plus tard.');
+    await db.query('INSERT INTO event_registrations (user_id, event_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [req.user.id, e.id]);
+    await db.query('INSERT INTO event_joins (user_id, event_id) VALUES ($1, $2)', [req.user.id, e.id]);
+    res.json({ url });
+  }));
   app.post('/api/events/:id/register', wrap(async (req, res) => {
     needUser(req);
-    if (!C.EVENTS.some(e => e.id === req.params.id)) fail(404, 'Événement introuvable.');
+    if (!(await publishedEvent(req.params.id))) fail(404, 'Événement introuvable.');
     const del = await db.query('DELETE FROM event_registrations WHERE user_id = $1 AND event_id = $2 RETURNING user_id', [req.user.id, req.params.id]);
     if (!del.length) await db.query('INSERT INTO event_registrations (user_id, event_id) VALUES ($1, $2)', [req.user.id, req.params.id]);
     res.json({ registered: !del.length });
@@ -397,6 +459,25 @@ function createApp({ db, config = {} }) {
     needUser(req);
     const r = await db.query(`DELETE FROM links WHERE id = $1 AND (user_id = $2 OR $3) RETURNING id`, [req.params.id, req.user.id, !!req.isAdmin]);
     if (!r.length) fail(404, 'Lien introuvable.');
+    res.json({ ok: true });
+  }));
+
+  // ---------- Notifications Zoom : participants connectés ----------
+  app.post('/api/zoom/webhook', express.raw({ type: '*/*', limit: '200kb' }), wrap(async (req, res) => {
+    const raw = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : '';
+    if (!zoom.verifyWebhook(req, raw)) fail(401, 'Signature invalide.');
+    const b = JSON.parse(raw || '{}');
+    if (b.event === 'endpoint.url_validation') return res.json(zoom.urlValidation(String(b.payload && b.payload.plainToken || '')));
+    const o = (b.payload && b.payload.object) || {}, p = o.participant || {};
+    const ev = o.id ? await db.one('SELECT id FROM events WHERE zoom_meeting_id = $1', [String(o.id)]) : null;
+    if (ev && b.event === 'meeting.participant_joined') {
+      await db.query('INSERT INTO zoom_participants (event_id, participant_uuid, user_name, email, joined_at) VALUES ($1,$2,$3,$4,$5)',
+        [ev.id, str(p.participant_uuid || p.user_id, 120), str(p.user_name, 120), str(p.email, 120), p.join_time ? new Date(p.join_time).toISOString() : new Date().toISOString()]);
+    }
+    if (ev && b.event === 'meeting.participant_left') {
+      await db.query(`UPDATE zoom_participants SET left_at = $3 WHERE id = (SELECT id FROM zoom_participants WHERE event_id = $1 AND participant_uuid = $2 AND left_at IS NULL ORDER BY joined_at DESC LIMIT 1)`,
+        [ev.id, str(p.participant_uuid || p.user_id, 120), p.leave_time ? new Date(p.leave_time).toISOString() : new Date().toISOString()]);
+    }
     res.json({ ok: true });
   }));
 
@@ -497,7 +578,15 @@ function createApp({ db, config = {} }) {
     const users = await db.one('SELECT COUNT(*)::int AS n FROM users');
     const donsListe = (await db.query(`SELECT d.id, d.project_id, d.amount, d.method, d.status, d.provider, d.donor_email, d.donor_phone, d.anonymous, d.created_at, d.paid_at, p.nom
       FROM donations d LEFT JOIN profiles p ON p.user_id = d.user_id WHERE d.status <> 'demo' ORDER BY d.created_at DESC LIMIT 200`)).map(d => ({ ...d, amount: Number(d.amount), created_at: iso(d.created_at), paid_at: iso(d.paid_at) }));
-    res.json({ subs, contacts, props, profils, journal, dons: { ...dons, total: Number(dons.total) }, donsListe, comptes: users.n, payments: paymentStatus() });
+    const evStats = {};
+    (await db.query(`SELECT e.id, e.zoom_meeting_id, e.lien, e.zoom_start_url,
+        (SELECT COUNT(*) FROM event_registrations r WHERE r.event_id = e.id)::int AS inscrits,
+        (SELECT COUNT(*) FROM event_joins j WHERE j.event_id = e.id)::int AS demandes,
+        (SELECT COUNT(DISTINCT j.user_id) FROM event_joins j WHERE j.event_id = e.id)::int AS demandeurs,
+        (SELECT COUNT(*) FROM zoom_participants z WHERE z.event_id = e.id)::int AS connexions,
+        (SELECT COUNT(*) FROM zoom_participants z WHERE z.event_id = e.id AND z.left_at IS NULL)::int AS en_ligne
+      FROM events e`)).forEach(e => { evStats[e.id] = { inscrits: e.inscrits, demandes: e.demandes, demandeurs: e.demandeurs, connexions: e.connexions, enLigne: e.en_ligne, zoom: e.zoom_meeting_id || '', lien: e.lien, startUrl: e.zoom_start_url || '' }; });
+    res.json({ evStats, zoom: { api: zoom.configured(), webhook: zoom.webhookConfigured() }, subs, contacts, props, profils, journal, dons: { ...dons, total: Number(dons.total) }, donsListe, comptes: users.n, payments: paymentStatus() });
   }));
 
   async function applyProjectDecision(subId, statut) {
@@ -527,10 +616,20 @@ function createApp({ db, config = {} }) {
     if (!MOD_STATUTS[type].includes(statut)) fail(400, 'Décision impossible pour cet élément.');
     if ((statut === 'refuse' || statut === 'complements') && !note) fail(400, statut === 'refuse' ? 'Indiquez dans la note le motif du refus.' : 'Précisez dans la note les compléments attendus.');
     if (type === 'projet') await applyProjectDecision(id, statut);
+    if (type === 'event' && !(await db.one('SELECT id FROM events WHERE id = $1', [id]))) fail(404, 'Événement introuvable.');
     await db.query(`INSERT INTO moderation (key, type, statut, note, admin_id, at) VALUES ($1,$2,$3,$4,$5, now())
       ON CONFLICT (key) DO UPDATE SET statut = $3, note = $4, admin_id = $5, at = now()`, [key, type, statut, note, req.user.id]);
     await db.query('INSERT INTO moderation_log (key, statut, note, admin_id) VALUES ($1,$2,$3,$4)', [key, statut, note, req.user.id]);
-    res.json({ ok: true });
+    // Événement approuvé : réunion Zoom créée automatiquement si Zoom est connecté
+    let zoomInfo = null;
+    if (type === 'event' && statut === 'approuve' && zoom.configured()) {
+      const e = await db.one('SELECT zoom_meeting_id FROM events WHERE id = $1', [id]);
+      if (!e.zoom_meeting_id) {
+        try { await createZoomFor(id); zoomInfo = 'cree'; }
+        catch (err) { zoomInfo = 'erreur'; console.error('Zoom :', err.message, err.detail ? JSON.stringify(err.detail).slice(0, 300) : ''); }
+      }
+    }
+    res.json({ ok: true, zoom: zoomInfo });
   }));
   app.delete('/api/admin/moderation/:key', wrap(async (req, res) => {
     needAdmin(req);
@@ -546,6 +645,40 @@ function createApp({ db, config = {} }) {
     const r = await db.query(`UPDATE donations SET status = 'paye', paid_at = now() WHERE id = $1 AND status = 'en_attente' AND method = 'vir' RETURNING id`, [req.params.id]);
     if (!r.length) fail(404, 'Virement introuvable ou déjà confirmé.');
     await db.query('INSERT INTO moderation_log (key, statut, admin_id) VALUES ($1, $2, $3)', ['don:' + req.params.id, 'virement_recu', req.user.id]);
+    res.json({ ok: true });
+  }));
+  // Détail d'un événement : inscrits, demandes de connexion, participants Zoom
+  app.get('/api/admin/events/:id', wrap(async (req, res) => {
+    needAdmin(req);
+    const id = req.params.id;
+    const inscrits = (await db.query(`SELECT r.user_id, r.created_at, u.email, p.nom, c.tel FROM event_registrations r JOIN users u ON u.id = r.user_id
+      LEFT JOIN profiles p ON p.user_id = r.user_id LEFT JOIN contacts c ON c.user_id = r.user_id WHERE r.event_id = $1 ORDER BY r.created_at`, [id]))
+      .map(r => ({ uid: r.user_id, nom: r.nom || '', email: r.email, tel: r.tel || '', at: iso(r.created_at) }));
+    const demandes = (await db.query(`SELECT j.user_id, j.at, u.email, p.nom FROM event_joins j LEFT JOIN users u ON u.id = j.user_id LEFT JOIN profiles p ON p.user_id = j.user_id
+      WHERE j.event_id = $1 ORDER BY j.at DESC LIMIT 500`, [id])).map(r => ({ uid: r.user_id, nom: r.nom || '', email: r.email || '', at: iso(r.at) }));
+    const participants = (await db.query('SELECT user_name, email, joined_at, left_at FROM zoom_participants WHERE event_id = $1 ORDER BY joined_at DESC LIMIT 1000', [id]))
+      .map(r => ({ nom: r.user_name, email: r.email, joined: iso(r.joined_at), left: iso(r.left_at) }));
+    res.json({ inscrits, demandes, participants });
+  }));
+  async function createZoomFor(eventId) {
+    const e = await db.one('SELECT * FROM events WHERE id = $1', [eventId]);
+    if (!e) fail(404, 'Événement introuvable.');
+    const m = await zoom.createMeeting({ titre: e.titre, description: e.descr, startsAt: e.starts_at, durationMin: e.duration_min });
+    await db.query('UPDATE events SET zoom_meeting_id = $2, zoom_join_url = $3, zoom_start_url = $4, zoom_password = $5 WHERE id = $1', [eventId, m.meetingId, m.joinUrl, m.startUrl, m.password]);
+    return m;
+  }
+  app.post('/api/admin/events/:id/zoom', wrap(async (req, res) => {
+    needAdmin(req);
+    if (!zoom.configured()) fail(409, 'Zoom n\'est pas encore connecté : ajoutez ZOOM_ACCOUNT_ID, ZOOM_CLIENT_ID et ZOOM_CLIENT_SECRET (voir docs/ZOOM.md), ou collez un lien de réunion.');
+    const m = await createZoomFor(req.params.id);
+    res.json({ ok: true, meetingId: m.meetingId });
+  }));
+  app.post('/api/admin/events/:id/link', json, wrap(async (req, res) => {
+    needAdmin(req);
+    const lien = str(req.body.lien, 500);
+    if (lien && !/^https:\/\/[^\s]+$/i.test(lien)) fail(400, 'Le lien doit commencer par https://');
+    const r = await db.query('UPDATE events SET lien = $2 WHERE id = $1 RETURNING id', [req.params.id, lien]);
+    if (!r.length) fail(404, 'Événement introuvable.');
     res.json({ ok: true });
   }));
   app.post('/api/admin/members/:uid/hide', wrap(async (req, res) => {
@@ -573,6 +706,12 @@ function createApp({ db, config = {} }) {
 async function seedProjects(db) {
   const seed = require('./seed-projects');
   const keepExamples = process.env.SEED_EXEMPLES !== 'false';
+  for (const e of C.SEED_EVENTS) {
+    if (e.exemple && !keepExamples) { await db.query('DELETE FROM events WHERE id = $1 AND seed', [e.id]); continue; }
+    await db.query(`INSERT INTO events (id, titre, type, descr, intervenants, starts_at, duration_min, seed, exemple, data) VALUES ($1,$2,$3,$4,$5,$6,$7,true,$8,$9)
+      ON CONFLICT (id) DO UPDATE SET titre = $2, type = $3, descr = $4, intervenants = $5, starts_at = $6, duration_min = $7, exemple = $8, data = $9`,
+      [e.id, e.titre, e.type, e.descr, e.intervenants || '', e.start, e.duree || 90, !!e.exemple, JSON.stringify({ programme: e.programme || null })]);
+  }
   for (const [i, p] of seed.entries()) {
     const { collecte, donateurs, ...data } = p;
     if (p.exemple && !keepExamples) { await db.query('DELETE FROM projects WHERE id = $1 AND submission_id IS NULL', [p.id]); continue; }

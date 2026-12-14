@@ -13,6 +13,7 @@ Plateforme citoyenne pour **financer, accompagner et partager** : projets et don
 | `test/` | Tests automatiques de l'API. |
 | `docs/DEPLOIEMENT.md` | **Guide pas à pas pour mettre le site en ligne.** |
 | `docs/PAIEMENTS.md` | **Guide des comptes marchands à ouvrir (Airtel, Moov, Visa, PayPal, virement).** |
+| `docs/ZOOM.md` | **Connecter un compte Zoom aux événements (création des réunions, suivi des connexions).** |
 
 ## Choix techniques
 

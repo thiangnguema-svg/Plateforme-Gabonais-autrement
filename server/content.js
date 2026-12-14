@@ -5,13 +5,19 @@ const PROVINCES = [
   {n:'Ogooué-Lolo', c:'3 / 4', r:'3'}, {n:'Haut-Ogooué', c:'4 / 5', r:'3 / 5'}, {n:'Nyanga', c:'1 / 3', r:'4'}
 ];
 const DISPO = {acc:'Accompagner un projet', int:'Intervenir à un événement', men:'Mentorat', don:'Faire des dons'};
-const EVENTS = [
- {id:'assises', titre:"Assises de l'économie locale : produire et consommer gabonais", type:'Conférence en ligne', j:'12', m:'nov.', h:'18 h 00 – 20 h 00', live:true},
- {id:'dossier', titre:'Atelier : monter un dossier de projet solide', type:'Atelier participatif', j:'19', m:'nov.', h:'10 h 00 – 12 h 00'},
- {id:'diaspora', titre:'Diaspora et territoires : mieux accompagner les porteurs de projets', type:'Table ronde', j:'26', m:'nov.', h:'19 h 00 – 20 h 30'},
- {id:'sante', titre:'Consultation : santé communautaire en zone rurale', type:'Consultation citoyenne', j:'3', m:'déc.', h:'17 h 00 – 19 h 00'}
+// Événements d'exemple (heure de Libreville, UTC+1). Retirés avec SEED_EXEMPLES=false.
+const SEED_EVENTS = [
+ {id:'assises', exemple:true, titre:"Assises de l'économie locale : produire et consommer gabonais", type:'Conférence en ligne', start:'2027-01-16T18:00:00+01:00', duree:120,
+  descr:"Producteurs, commerçants, élus et membres de la diaspora échangent sur la transformation locale et le financement des filières. Les contributions des participants nourrissent un rapport collectif publié dans la médiathèque.",
+  intervenants:'Aïcha Mboumba et invités', programme:[['18:00','Ouverture et enjeux'],['18:20','Transformer localement : retours de terrain'],['19:00','Table ronde : financer les producteurs'],['19:40','Synthèse des contributions en direct']]},
+ {id:'dossier', exemple:true, titre:'Atelier : monter un dossier de projet solide', type:'Atelier participatif', start:'2027-01-23T10:00:00+01:00', duree:120,
+  descr:"Budget, bénéficiaires, indicateurs : un atelier pratique pour préparer un projet à publier sur la plateforme.", intervenants:'Équipe Gabonais Autrement'},
+ {id:'diaspora', exemple:true, titre:'Diaspora et territoires : mieux accompagner les porteurs de projets', type:'Table ronde', start:'2027-01-30T19:00:00+01:00', duree:90,
+  descr:"Comment les compétences de la diaspora peuvent-elles servir les projets des provinces ? Témoignages et pistes concrètes.", intervenants:'Membres de la diaspora'},
+ {id:'sante', exemple:true, titre:'Consultation : santé communautaire en zone rurale', type:'Consultation citoyenne', start:'2027-02-06T17:00:00+01:00', duree:120,
+  descr:"Agents de santé, associations et habitants partagent leurs besoins et leurs solutions pour la santé en zone rurale.", intervenants:"Réseau des agents de santé communautaire"}
 ];
-const PROGRAMME = [['18:00','Ouverture et enjeux'],['18:20','Transformer localement : retours de terrain'],['19:00','Table ronde : financer les producteurs'],['19:40','Synthèse des contributions en direct']];
+const EVENT_TYPES = ['Conférence en ligne','Atelier participatif','Table ronde','Consultation citoyenne','Formation','Webinaire'];
 const MEDIA = [
  {type:'Vidéo', titre:"Assises de l'économie locale — séance plénière", meta:'Replay · 42 min', tint:'green-soft', ink:'green-ink'},
  {type:'Podcast', titre:'Entreprendre depuis Lambaréné', meta:'Moyen-Ogooué · 28 min', tint:'blue-soft', ink:'blue-ink'},
@@ -33,4 +39,4 @@ const DATA = [
 ];
 const CONTRIB_TYPES = ['Idée','Témoignage','Donnée','Recommandation'];
 const NEWS_CATS = ['Économie','Éducation','Santé','Environnement','Appels à projets'];
-module.exports = { PROVINCES, DISPO, EVENTS, PROGRAMME, MEDIA, DOCS, DATA, CONTRIB_TYPES, NEWS_CATS };
+module.exports = { PROVINCES, DISPO, SEED_EVENTS, EVENT_TYPES, MEDIA, DOCS, DATA, CONTRIB_TYPES, NEWS_CATS };

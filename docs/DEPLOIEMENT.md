@@ -89,6 +89,10 @@ Sans cette étape, le site fonctionne, mais un membre qui oublie son mot de pass
 
 Suivez [PAIEMENTS.md](PAIEMENTS.md). Chaque moyen de paiement s'active séparément : il suffit d'ajouter ses identifiants dans les variables d'environnement Render. Tant qu'un moyen n'est pas configuré, il reste en mode démonstration et le site le signale aux donateurs.
 
+## Étape 7 : connecter Zoom aux événements (facultatif)
+
+Suivez [ZOOM.md](ZOOM.md). Sans Zoom, l'administrateur colle simplement un lien de connexion (Meet, Teams, Zoom) pour chaque événement validé.
+
 ---
 
 ## Au quotidien

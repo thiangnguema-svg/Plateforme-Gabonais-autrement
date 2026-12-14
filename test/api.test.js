@@ -229,3 +229,81 @@ test('connecteurs de paiement : E-Billing, PayPal, virement (prestataires simul�
     ['EBILLING_USERNAME', 'EBILLING_SHARED_KEY', 'EBILLING_CALLBACK_TOKEN', 'PAYPAL_CLIENT_ID', 'PAYPAL_CLIENT_SECRET', 'BANK_IBAN', 'BANK_NAME'].forEach(k => delete process.env[k]);
   }
 });
+
+test('événements : proposition par un membre, validation, Zoom, demandes de connexion, suivi', async () => {
+  const realFetch = global.fetch, calls = [];
+  const u = client(), a = client(), autre = client();
+  await u('POST', '/api/auth/register', { email: 'orga@exemple.ga', password: PWD });
+  await autre('POST', '/api/auth/register', { email: 'public@exemple.ga', password: PWD });
+  await a('POST', '/api/auth/login', { email: 'admin@exemple.ga', password: PWD });
+  const debut = new Date(Date.now() + 10 * 60000).toISOString(); // dans 10 minutes : salle ouverte
+  const ev = { titre: 'Atelier numérique', type: 'Atelier participatif', desc: 'Créer son site associatif', start: debut, duree: 60, intervenants: 'Awa' };
+  assert.equal((await u('POST', '/api/events', ev)).status, 409); // profil obligatoire
+  await u('PUT', '/api/profile', { ...PROFILE, nom: 'Orga Nisateur' });
+  assert.equal((await u('POST', '/api/events', { ...ev, start: '2000-01-01T10:00:00Z' })).status, 400);
+  // Une heure minimum à l'avance : on crée pour dans 2 h puis on avance la date en base pour tester l'ouverture de la salle
+  const r = await u('POST', '/api/events', { ...ev, start: new Date(Date.now() + 2 * 3600000).toISOString() });
+  assert.equal(r.status, 201);
+  await db.query('UPDATE events SET starts_at = $2 WHERE id = $1', [r.body.id, debut]);
+  // Non publié : invisible pour les autres, visible pour le porteur et l'admin
+  assert.ok(!(await autre('GET', '/api/bootstrap')).body.events.some(e => e.id === r.body.id));
+  assert.equal((await u('GET', '/api/bootstrap')).body.events.find(e => e.id === r.body.id).publie, false);
+  assert.equal((await autre('POST', `/api/events/${r.body.id}/register`)).status, 404);
+  // Validation avec Zoom simulé : la réunion est créée automatiquement
+  Object.assign(process.env, { ZOOM_ACCOUNT_ID: 'acc', ZOOM_CLIENT_ID: 'cid', ZOOM_CLIENT_SECRET: 'sec', ZOOM_WEBHOOK_SECRET: 'whsec' });
+  require('../server/zoom')._reset();
+  global.fetch = async (url, opts) => {
+    if (String(url).startsWith(base)) return realFetch(url, opts);
+    calls.push({ url: String(url), body: opts.body });
+    const J = o => new Response(JSON.stringify(o), { status: 201, headers: { 'Content-Type': 'application/json' } });
+    if (url.includes('zoom.us/oauth/token')) return J({ access_token: 'ztok', expires_in: 3600 });
+    if (url.includes('/v2/users/me/meetings')) return J({ id: 98765, join_url: 'https://zoom.us/j/98765?pwd=x', start_url: 'https://zoom.us/s/98765', password: 'x' });
+    return new Response('{}', { status: 404 });
+  };
+  try {
+    assert.equal((await u('POST', '/api/admin/moderation', { key: 'event:' + r.body.id, statut: 'approuve' })).status, 403);
+    const ok = await a('POST', '/api/admin/moderation', { key: 'event:' + r.body.id, statut: 'approuve' });
+    assert.equal(ok.body.zoom, 'cree');
+    const meeting = JSON.parse(calls.find(c => c.url.includes('/meetings')).body);
+    assert.equal(meeting.topic, 'Atelier numérique');
+    assert.equal(meeting.timezone, 'Africa/Libreville');
+    // Publié : le lien n'est jamais dans les données publiques
+    const pub = (await client()('GET', '/api/bootstrap')).body;
+    const e = pub.events.find(x => x.id === r.body.id);
+    assert.ok(e && e.publie && e.lienPret);
+    assert.ok(!JSON.stringify(pub).includes('zoom.us/j/98765'));
+    // Rejoindre : connexion obligatoire, puis lien renvoyé et demande enregistrée
+    assert.equal((await client()('POST', `/api/events/${r.body.id}/join`)).status, 401);
+    const j = await autre('POST', `/api/events/${r.body.id}/join`);
+    assert.equal(j.body.url, 'https://zoom.us/j/98765?pwd=x');
+    await autre('POST', `/api/events/${r.body.id}/join`);
+    // Notification Zoom signée : validation de l'adresse, puis participant connecté
+    const crypto = require('crypto');
+    const send = async obj => { const raw = JSON.stringify(obj), ts = String(Math.floor(Date.now() / 1000));
+      const sig = 'v0=' + crypto.createHmac('sha256', 'whsec').update(`v0:${ts}:${raw}`).digest('hex');
+      return realFetch(base + '/api/zoom/webhook', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-zm-request-timestamp': ts, 'x-zm-signature': sig }, body: raw }); };
+    const v = await (await send({ event: 'endpoint.url_validation', payload: { plainToken: 'abc' } })).json();
+    assert.equal(v.encryptedToken, crypto.createHmac('sha256', 'whsec').update('abc').digest('hex'));
+    assert.equal((await send({ event: 'meeting.participant_joined', payload: { object: { id: 98765, participant: { user_name: 'Awa', email: 'awa@exemple.ga', participant_uuid: 'p1', join_time: new Date().toISOString() } } } })).status, 200);
+    const bad = await realFetch(base + '/api/zoom/webhook', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-zm-request-timestamp': String(Math.floor(Date.now() / 1000)), 'x-zm-signature': 'v0=faux' }, body: '{}' });
+    assert.equal(bad.status, 401);
+    // Tableau de bord administrateur
+    const ad = (await a('GET', '/api/admin')).body.evStats[r.body.id];
+    assert.deepEqual([ad.inscrits, ad.demandes, ad.demandeurs, ad.connexions, ad.enLigne], [1, 2, 1, 1, 1]);
+    const det = (await a('GET', '/api/admin/events/' + r.body.id)).body;
+    assert.equal(det.inscrits[0].email, 'public@exemple.ga');
+    assert.equal(det.participants[0].nom, 'Awa');
+    await send({ event: 'meeting.participant_left', payload: { object: { id: 98765, participant: { participant_uuid: 'p1', leave_time: new Date().toISOString() } } } });
+    assert.equal((await a('GET', '/api/admin')).body.evStats[r.body.id].enLigne, 0);
+    // Lien manuel (Google Meet, Teams…) et contribution sur cet événement
+    assert.equal((await a('POST', `/api/admin/events/${r.body.id}/link`, { lien: 'javascript:x' })).status, 400);
+    assert.equal((await a('POST', `/api/admin/events/${r.body.id}/link`, { lien: 'https://meet.google.com/abc' })).status, 200);
+    assert.equal((await autre('POST', '/api/contributions', { ev: r.body.id, type: 'Idée', txt: 'Super' })).status, 201);
+  } finally {
+    global.fetch = realFetch;
+    ['ZOOM_ACCOUNT_ID', 'ZOOM_CLIENT_ID', 'ZOOM_CLIENT_SECRET', 'ZOOM_WEBHOOK_SECRET'].forEach(k => delete process.env[k]);
+  }
+  // Sans Zoom : création refusée avec un message clair ; l'événement d'exemple refuse les connexions trop tôt
+  assert.equal((await a('POST', `/api/admin/events/${r.body.id}/zoom`)).status, 409);
+  assert.equal((await autre('POST', '/api/events/dossier/join')).status, 409);
+});
