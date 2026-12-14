@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Gabonais Autrement · financer, accompagner, partager</title>
+<meta name="description" content="Plateforme citoyenne pour financer des projets, partager ses compétences et produire des savoirs ensemble, dans les 9 provinces du Gabon et la diaspora.">
+<meta property="og:title" content="Gabonais Autrement">
+<meta property="og:description" content="Financer, accompagner, partager : bâtissons le Gabon autrement.">
+<meta name="theme-color" content="#0B2E63">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Lexend:wght@600;700&family=Space+Grotesk:wght@500;600;700&display=swap">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div class="demo" id="demo"></div>
+<div class="sync" id="sync" role="status" hidden></div>
+
+<header class="site">
+  <div class="wrap hbar">
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><symbol id="ga-o" viewBox="0 0 120 120"><g transform="translate(0 11)"><g><path d="M60 58 C47 50 46 38 60 31 C74 38 73 50 60 58 Z" fill="#0B2E63"/><circle cx="60" cy="17" r="12" fill="#0B2E63"/></g><g transform="rotate(120 60 62)"><path d="M60 58 C47 50 46 38 60 31 C74 38 73 50 60 58 Z" fill="#1F63C4"/><circle cx="60" cy="17" r="12" fill="#1F63C4"/></g><g transform="rotate(240 60 62)"><path d="M60 58 C47 50 46 38 60 31 C74 38 73 50 60 58 Z" fill="#F2C230"/><circle cx="60" cy="17" r="12" fill="#F2C230"/></g></g></symbol></svg>
+    <a class="logo" href="#accueil" aria-label="Gabonais Autrement, accueil">
+      <span class="lockup" aria-hidden="true"><span class="lk-name">Gab<svg viewBox="0 0 120 120"><use href="#ga-o"/></svg>nais</span><span class="lk-tag">Autrement</span></span>
+    </a>
+    <nav class="main" id="nav" aria-label="Navigation principale">
+      <a href="#projets">Projets</a>
+      <a href="#competences">Compétences</a>
+      <a href="#evenements">Événements</a>
+      <a href="#mediatheque">Médiathèque</a>
+      <a href="#activites">Activités</a>
+      <a href="#admin" id="navAdmin" hidden>Admin</a>
+      <a href="#apropos">À propos</a>
+    </nav>
+    <div class="hact" id="hact">
+      <a class="btn ghost" href="#connexion" id="hLogin">Se connecter</a>
+      <a class="btn primary" href="#inscription" id="hJoin">Rejoindre</a>
+      <button class="icon-btn menu-btn" id="menuBtn" aria-label="Ouvrir le menu" aria-expanded="false" aria-controls="nav"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    </div>
+  </div>
+</header>
+
+<main id="app" tabindex="-1"><div class="wrap page-head"><p class="muted">Chargement…</p></div></main>
+
+<footer class="site">
+  <div class="wrap">
+    <div style="flex:1 1 280px">
+      <span class="lockup sm" role="img" aria-label="Gabonais Autrement"><span class="lk-name">Gab<svg viewBox="0 0 120 120" aria-hidden="true"><use href="#ga-o"/></svg>nais</span><span class="lk-tag">Autrement</span></span>
+      <p style="margin-top:8px;max-width:46ch">La plateforme collaborative pour financer, accompagner et partager les savoirs, dans les 9 provinces et la diaspora.</p>
+    </div>
+    <nav aria-label="Liens de pied de page">
+      <a href="#apropos">Charte de la communauté</a>
+      <a href="#apropos">Transparence des fonds</a>
+      <a href="#apropos">Données personnelles</a>
+      <a href="#apropos">Contact</a>
+    </nav>
+  </div>
+</footer>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+<script src="/app.js"></script>
+</body>
+</html>

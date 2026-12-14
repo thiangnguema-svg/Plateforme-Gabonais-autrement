@@ -1,0 +1,143 @@
+-- Schéma de la base Gabonais Autrement (PostgreSQL)
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  email TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'membre',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at TIMESTAMPTZ NOT NULL
+);
+CREATE TABLE IF NOT EXISTS password_resets (
+  token_hash TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at TIMESTAMPTZ NOT NULL
+);
+CREATE TABLE IF NOT EXISTS photos (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  mime TEXT NOT NULL,
+  data BYTEA NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Profil public (carte des compétences)
+CREATE TABLE IF NOT EXISTS profiles (
+  user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  nom TEXT NOT NULL,
+  metier TEXT NOT NULL DEFAULT '',
+  skills JSONB NOT NULL DEFAULT '[]',
+  province TEXT NOT NULL DEFAULT '',
+  ville TEXT NOT NULL DEFAULT '',
+  pays TEXT NOT NULL DEFAULT '',
+  dispo JSONB NOT NULL DEFAULT '[]',
+  visible BOOLEAN NOT NULL DEFAULT true,
+  partage BOOLEAN NOT NULL DEFAULT false,
+  photo_id TEXT,
+  joined_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Coordonnées privées (visibles des administrateurs, et des membres si partage = true)
+CREATE TABLE IF NOT EXISTS contacts (
+  user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  email TEXT NOT NULL DEFAULT '',
+  tel TEXT NOT NULL DEFAULT '',
+  quartier TEXT NOT NULL DEFAULT '',
+  gps_lat DOUBLE PRECISION,
+  gps_lng DOUBLE PRECISION,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS projects (
+  id TEXT PRIMARY KEY,
+  data JSONB NOT NULL,
+  base_collecte BIGINT NOT NULL DEFAULT 0,
+  base_donateurs INTEGER NOT NULL DEFAULT 0,
+  submission_id TEXT,
+  position INTEGER NOT NULL DEFAULT 1000,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS submissions (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  titre TEXT NOT NULL,
+  cat TEXT NOT NULL DEFAULT '',
+  province TEXT NOT NULL DEFAULT '',
+  montant BIGINT NOT NULL DEFAULT 0,
+  descr TEXT NOT NULL DEFAULT '',
+  skills JSONB NOT NULL DEFAULT '[]',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS engagements (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  project_id TEXT NOT NULL,
+  besoin TEXT NOT NULL DEFAULT '',
+  format TEXT NOT NULL DEFAULT '',
+  dispo TEXT NOT NULL DEFAULT '',
+  message TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS contributions (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  event_id TEXT NOT NULL,
+  type TEXT NOT NULL,
+  txt TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS votes (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  contribution_id TEXT NOT NULL REFERENCES contributions(id) ON DELETE CASCADE,
+  PRIMARY KEY (user_id, contribution_id)
+);
+CREATE TABLE IF NOT EXISTS links (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  cat TEXT NOT NULL DEFAULT '',
+  titre TEXT NOT NULL,
+  url TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS event_registrations (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  event_id TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, event_id)
+);
+-- Décision de modération en cours pour chaque élément (clé type:id)
+CREATE TABLE IF NOT EXISTS moderation (
+  key TEXT PRIMARY KEY,
+  type TEXT NOT NULL,
+  statut TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  admin_id TEXT,
+  at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Journal complet des décisions (y compris les annulations)
+CREATE TABLE IF NOT EXISTS moderation_log (
+  id BIGSERIAL PRIMARY KEY,
+  key TEXT NOT NULL,
+  statut TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  admin_id TEXT,
+  at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS donations (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  amount BIGINT NOT NULL,
+  method TEXT NOT NULL,
+  anonymous BOOLEAN NOT NULL DEFAULT false,
+  donor_email TEXT NOT NULL DEFAULT '',
+  donor_phone TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'demo',
+  provider TEXT NOT NULL DEFAULT 'demo',
+  provider_ref TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  paid_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS donations_project ON donations(project_id, status);
+CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);

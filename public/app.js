@@ -1,0 +1,1281 @@
+/* Gabonais Autrement : application web (routage par #ancre). Les données viennent de l'API /api. */
+'use strict';
+
+/* ---------- Contenus (chargés depuis /api/content) ---------- */
+let PROVINCES = [], DISPO = {}, EVENTS = [], PROGRAMME = [], MEDIA = [], DOCS = [], DATA = [], CONTRIB_TYPES = [], NEWS_CATS = [];
+let CONFIG = { paymentLive: false, mailConfigured: false };
+let PROJECTS = [];
+
+/* ---------- Données partagées (chargées depuis /api/bootstrap) ---------- */
+let MEMBERS = [], ENG = [], MOD = {};
+let SUBS = [], CONTACTS = {}, PROPS = {}, PROFILS = [], JOURNAL = [], ADSTATS = null;
+
+/* ---------- État ---------- */
+const S = {
+  cat:'Tous', prov:'', q:'',
+  mprov:'', mq:'', mdispo:'',
+  mode:'don', amount:10000,
+  mtab:'Tout',
+  contribs:[], evReg:[], news:[], me:null, myContact:null, names:{}, mySubs:[],
+  atype:'tout', aperson:'', alimit:40, adtab:'bord', adfilter:'todo', loginTab:'login'
+};
+const ST = { uid:null, email:'', admin:false, status:'loading' };
+
+/* ---------- Utilitaires ---------- */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const nf = new Intl.NumberFormat('fr-FR');
+const fcfa = n => nf.format(n) + ' FCFA';
+const initials = n => String(n).split(/\s+/).filter(Boolean).map(w => w[0]).slice(0,2).join('').toUpperCase() || '?';
+const AV = [['blue-soft','blue-ink'],['green-soft','green-ink'],['yellow-soft','yellow-ink']];
+const PHOTO_RE = /^[0-9a-f]{32}$/;
+const photoUrl = id => typeof id === 'string' && id.startsWith('blob:') ? id : PHOTO_RE.test(id || '') ? '/api/photos/' + id : '';
+const avatar = (n,i,photo,size) => { const c = AV[i % 3], u = photoUrl(photo); return `<span class="avatar${size?' '+size:''}" style="background:var(--${c[0]});color:var(--${c[1]})" aria-hidden="true">${esc(initials(n||'?'))}${u?`<img class="ph" src="${esc(u)}" alt="" loading="lazy">`:''}</span>`; };
+document.addEventListener('error', e => { if(e.target && e.target.classList && e.target.classList.contains('ph')) e.target.remove(); }, true);
+const P = {
+ heart:'<path d="M12 20s-7-4.4-7-9.6A3.9 3.9 0 0 1 12 8a3.9 3.9 0 0 1 7 2.4C19 15.6 12 20 12 20z"/>',
+ network:'<circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M11 7.3 6.2 15.8M13 7.3l4.8 8.5M7.5 18h9"/>',
+ video:'<rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3"/>',
+ doc:'<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h6"/>',
+ chart:'<path d="M5 20V11M11 20V5M17 20v-7M3 20h18"/>',
+ leaf:'<path d="M5 19c0-8 5-13 14-14 0 9-5 14-13 14z"/><path d="M5 19l8-8"/>',
+ book:'<path d="M4 5h6a2 2 0 0 1 2 2v13a2 2 0 0 0-2-2H4z"/><path d="M20 5h-6a2 2 0 0 0-2 2v13a2 2 0 0 1 2-2h6z"/>',
+ users:'<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 3.5 6"/>',
+ cross:'<rect x="3" y="3" width="18" height="18" rx="4"/><path d="M12 8v8M8 12h8"/>',
+ sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+ wave:'<path d="M3 15c3-3 6 3 9 0s6 3 9 0M3 9c3-3 6 3 9 0s6 3 9 0"/>',
+ check:'<path d="m5 12 5 5 9-10"/>', up:'<path d="M12 19V5M5 12l7-7 7 7"/>',
+ play:'<path d="M8 5v14l11-7z" fill="currentColor"/>', mic:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+ back:'<path d="M15 5l-7 7 7 7"/>', pin:'<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
+ eye:'<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'
+};
+const ico = (k, s=24, sw=1.8) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[k]}</svg>`;
+const CATICO = {'Agriculture':'leaf','Éducation':'book','Emploi des jeunes':'users','Environnement':'wave','Santé':'cross','Énergie':'sun'};
+let toastT;
+function toast(msg){ const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 3600); }
+const when = iso => { const d = new Date(iso); if(isNaN(d)) return ''; const m = Math.round((Date.now()-d)/60000); if(m < 1) return "à l'instant"; if(m < 60) return `il y a ${m} min`; if(m < 1440) return `il y a ${Math.round(m/60)} h`; return d.toLocaleDateString('fr-FR', {day:'numeric', month:'short', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric'}); };
+const hostOf = u => { try{ return new URL(u).hostname.replace(/^www\./,''); }catch(e){ return 'lien'; } };
+const hashIdx = s => { let h = 0; for(const c of String(s)) h = (h * 31 + c.charCodeAt(0)) | 0; return Math.abs(h); };
+
+/* ---------- Appels au serveur ---------- */
+async function api(method, path, body, isRaw){
+  const opts = { method, headers:{ 'X-GA':'1' }, credentials:'same-origin' };
+  if(body !== undefined){
+    if(isRaw){ opts.body = body; opts.headers['Content-Type'] = body.type || 'application/octet-stream'; }
+    else { opts.body = JSON.stringify(body); opts.headers['Content-Type'] = 'application/json'; }
+  }
+  let r;
+  try{ r = await fetch(path, opts); }
+  catch(e){ throw new Error('Connexion impossible. Vérifiez votre accès à Internet et réessayez.'); }
+  const data = (r.headers.get('content-type') || '').includes('json') ? await r.json() : {};
+  if(!r.ok){ const err = new Error(data.error || 'Une erreur est survenue. Réessayez.'); err.status = r.status; throw err; }
+  return data;
+}
+const errMsg = e => (e && e.message) || 'Une erreur est survenue. Réessayez.';
+function writable(){
+  if(ST.uid) return true;
+  toast('Connectez-vous ou créez votre compte pour participer.');
+  S.afterLogin = location.hash;
+  location.hash = '#connexion';
+  return false;
+}
+
+/* ---------- Composants ---------- */
+const bar = (v, cls='') => `<div class="bar ${cls}" role="presentation"><i style="width:${v}%"></i></div>`;
+const lieu = p => [p.province, p.ville].filter(Boolean).join(' · ');
+const modStatus = k => (MOD[k] && MOD[k].statut) || '';
+const offersFor = pid => [...new Set(ENG.filter(e => e.projet === pid && modStatus('eng:' + e.id) !== 'decline').map(e => e.uid))];
+const pct = p => p.objectif > 0 ? Math.min(100, Math.round(p.collecte / p.objectif * 100)) : 0;
+const accCount = p => (p.acc || 0) + offersFor(p.id).length;
+function pcard(p){
+  const open = (p.besoins || []).filter(b => b.s !== 'Pourvu');
+  return `<a class="panel pcard" href="#projet-${esc(p.id)}">
+    <div class="pimg" style="background:var(--${p.tint || 'blue-soft'});color:var(--fg)">${ico(CATICO[p.cat]||'heart',48,1.4)}<span class="pill">${esc(lieu(p))}</span></div>
+    <div class="pbody">
+      <p class="eyebrow">${esc(p.cat)}${p.exemple ? ' · exemple' : ''}</p>
+      ${p.statut ? `<span class="chip yellow" style="font-weight:600;align-self:flex-start">${esc(p.statut)}</span>` : ''}
+      <h3>${esc(p.titre)}</h3>
+      <p class="muted small">${esc(p.resume)}</p>
+      <div style="margin-top:auto;display:flex;flex-direction:column;gap:8px;padding-top:6px">
+        ${bar(pct(p))}
+        <p class="small muted num"><strong style="color:var(--fg)">${fcfa(p.collecte)}</strong> sur ${nf.format(p.objectif)} · ${pct(p)} %</p>
+        ${open.length ? `<div class="chips"><span class="tiny muted">Cherche :</span>${open.map(b => `<span class="chip blue">${esc(b.c)}</span>`).join('')}</div>` : `<span class="chip green">Accompagnement au complet</span>`}
+      </div>
+    </div></a>`;
+}
+function countBy(){ const c = {}; MEMBERS.forEach(m => c[m.province] = (c[m.province]||0) + 1); return c; }
+function mapHTML(selected, interactive){
+  const c = countBy(); const max = Math.max(1, ...PROVINCES.map(p => c[p.n]||0));
+  return `<div class="map" ${interactive ? 'role="group" aria-label="Carte schématique des provinces : choisir une province"' : 'role="img" aria-label="Carte schématique des 9 provinces avec le nombre de membres"'}>
+    ${PROVINCES.map(p => { const n = c[p.n]||0; const lvl = n === 0 ? 1 : Math.max(1, Math.ceil(n / max * 5));
+      const st = `grid-column:${p.c};grid-row:${p.r};background:var(--m${lvl});color:var(--m${lvl}t)`;
+      return interactive
+        ? `<button class="prov" style="${st}" data-act="mprov" data-v="${p.n}" aria-pressed="${selected===p.n}"><span>${p.n}</span><b>${n}</b></button>`
+        : `<div class="prov" style="${st};cursor:default"><span>${p.n}</span><b>${n}</b></div>`; }).join('')}
+  </div>
+  <div class="legend"><span>Moins</span><i style="background:var(--m1)"></i><i style="background:var(--m2)"></i><i style="background:var(--m3)"></i><i style="background:var(--m4)"></i><i style="background:var(--m5)"></i><span>Plus de membres</span></div>`;
+}
+function topSkills(n){ const c = {}; MEMBERS.forEach(m => (m.skills || []).forEach(s => c[s] = (c[s]||0) + 1)); return Object.entries(c).sort((a,b) => b[1]-a[1] || a[0].localeCompare(b[0])).slice(0,n); }
+function authorName(uid){
+  const m = MEMBERS.find(x => x.uid===uid); if(m && m.nom) return m.nom;
+  if(uid===ST.uid && S.me && S.me.nom) return S.me.nom;
+  return S.names[uid] || 'Un membre';
+}
+function authorVille(uid){ const m = MEMBERS.find(x => x.uid===uid); return m ? m.ville : ''; }
+
+/* ---------- Accueil ---------- */
+function vAccueil(){
+  const f = PROJECTS[0];
+  const total = PROJECTS.reduce((s,p) => s + p.collecte, 0);
+  const provs = new Set(MEMBERS.map(m => m.province).filter(p => p !== 'Diaspora')).size;
+  return `
+  <section class="hero"><div class="wrap hero-in">
+    <div class="hero-txt">
+      <span class="tag-y">Plateforme citoyenne · 9 provinces et la diaspora</span>
+      <h1>Financer, accompagner, partager : bâtissons le Gabon <em>autrement</em>.</h1>
+      <p class="lead">Gabonais Autrement réunit porteurs de projets, donateurs, accompagnateurs et talents de tout le pays. Chacun agit là où il est le plus utile : avec son argent, son temps ou ses compétences.</p>
+      <div style="display:flex;flex-wrap:wrap;gap:12px;margin-top:32px">
+        <a class="btn yellow" href="#projets">Découvrir les projets</a>
+        <a class="btn outline-light" href="#inscription">Inscrire mes compétences</a>
+      </div>
+    </div>
+    ${f ? `<article class="panel hero-card" style="overflow:hidden">
+      <div class="pimg" style="height:180px;background:var(--${f.tint});color:var(--fg)">${ico(CATICO[f.cat]||'heart',56,1.3)}<span class="pill">${esc(lieu(f))}</span></div>
+      <div style="padding:22px 24px 24px;display:flex;flex-direction:column;gap:12px">
+        <p class="eyebrow">Projet à la une · ${esc(f.cat)}</p>
+        <h2 style="font-size:23px;line-height:1.2">${esc(f.titre)}</h2>
+        <p class="small muted">${esc(f.resume)}</p>
+        ${f.statut ? `<span class="chip yellow" style="font-weight:600;align-self:flex-start">${esc(f.statut)}</span>` : ''}
+        ${bar(pct(f))}
+        <p class="small muted num"><strong style="color:var(--fg)">${fcfa(f.collecte)}</strong> sur ${nf.format(f.objectif)} · ${pct(f)} %</p>
+        <p class="small muted num"><strong style="color:var(--fg)">${f.donateurs}</strong> donateurs · <strong style="color:var(--fg)">${accCount(f)}</strong> accompagnateurs · ${f.jours != null ? `<strong style="color:var(--fg)">${f.jours}</strong> jours restants` : `lancement <strong style="color:var(--fg)">${esc((f.lancement||[''])[0])}</strong>`}</p>
+        <div style="display:flex;gap:10px;margin-top:4px">
+          <a class="btn primary" style="flex:1" href="#projet-${esc(f.id)}" data-act="setmode" data-v="don">Faire un don</a>
+          <a class="btn" style="flex:1;background:var(--blue-soft);color:var(--blue-ink)" href="#projet-${esc(f.id)}" data-act="setmode" data-v="acc">Accompagner</a>
+        </div>
+      </div>
+    </article>` : ''}
+  </div></section>
+
+  <section class="stats" aria-label="Chiffres clés"><div class="wrap">
+    <div class="stat"><b>${MEMBERS.length}</b><span class="muted">membres sur la carte</span></div>
+    <div class="stat"><b>${PROJECTS.length}</b><span class="muted">projets présentés</span></div>
+    <div class="stat"><b>${nf.format(Math.round(total/1e6*10)/10)} M</b><span class="muted">FCFA mobilisés${PROJECTS.some(p => p.exemple) ? ' (exemples compris)' : ''}</span></div>
+    <div class="stat"><b>${provs} / 9</b><span class="muted">provinces représentées</span></div>
+  </div></section>
+
+  <section class="wrap section">
+    <div class="shead"><div><p class="eyebrow">Une plateforme, cinq espaces</p><h2>Tout ce qu'il faut pour agir ensemble</h2></div></div>
+    <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(210px,1fr))">
+      ${[['#projets','heart','green','Projets & financement','Soutenez un projet comme donateur ou comme accompagnateur des bénéficiaires.','Explorer'],
+         ['#competences','network','blue','Réseau de compétences','Profil, compétences, localisation : la carte des talents du pays.','Voir la carte'],
+         ['#evenements','video','yellow','Événements virtuels','Conférences et ateliers en ligne qui produisent des rapports collectifs.','Participer'],
+         ['#mediatheque','doc','green','Médiathèque & documents','Vidéos, podcasts, articles et documents de référence.','Parcourir'],
+         ['#mediatheque','chart','blue','Actualités & données',"Liens d'actualité et jeux de données ouverts pour la communauté.","S'informer"]
+        ].map(([h,i,c,t,d,l]) => `<a class="panel module" href="${h}" ${t.startsWith('Actualités') ? 'data-act="mtab" data-v="Données"' : ''}>
+          <span class="mi" style="background:var(--${c});color:${c==='yellow'?'var(--on-yellow)':'var(--on-accent)'}">${ico(i)}</span>
+          <strong>${t}</strong><span class="muted small">${d}</span>
+          <span class="small" style="margin-top:auto;font-weight:600;color:var(--${c==='yellow'?'yellow-ink':c})">${l} →</span></a>`).join('')}
+    </div>
+  </section>
+
+  ${PROJECTS.length > 1 ? `<section class="wrap section">
+    <div class="shead"><div><p class="eyebrow">Projets à soutenir</p><h2>Des initiatives près de chez vous</h2></div><a class="link" href="#projets">Tous les projets →</a></div>
+    <div class="grid g3">${PROJECTS.slice(1,4).map(pcard).join('')}</div>
+  </section>` : ''}
+
+  <section class="wrap section">
+    <div class="shead"><div><p class="eyebrow">Comment ça marche</p><h2>Trois façons de s'engager sur un projet</h2></div></div>
+    <div class="grid g3">
+      ${[['Porteur de projet','fg',['<strong>Présentez votre projet</strong>, ses bénéficiaires et son budget.',"<strong>Vérification</strong> par l'équipe de modération.",'<strong>Publiez vos besoins</strong> en fonds et en compétences.','<strong>Rendez compte</strong> par des mises à jour et un rapport final.']],
+         ['Donateur','green',['<strong>Choisissez un projet</strong> par thème ou par province.','<strong>Donnez</strong> par Mobile Money, carte ou virement.',"<strong>Suivez l'usage des fonds</strong>, débloqués par paliers.","<strong>Recevez le rapport d'impact</strong> à la clôture."]],
+         ['Accompagnateur','blue',['<strong>Repérez un besoin</strong> qui correspond à vos compétences.','<strong>Proposez votre aide</strong> : mentorat, formation, conseil.','<strong>Accompagnez les bénéficiaires</strong> sur la durée convenue.','<strong>Valorisez votre engagement</strong> sur votre profil.']]
+        ].map(([t,c,steps]) => `<div class="panel role" style="padding:26px"><span class="chip" style="background:var(--${c});color:${c==='fg'?'var(--bg)':'var(--on-accent)'};font-weight:600">${t}</span><ol class="muted">${steps.map(s => `<li>${s.replace(/<strong>/g,'<strong style="color:var(--fg)">')}</li>`).join('')}</ol></div>`).join('')}
+    </div>
+  </section>
+
+  <section class="wrap section">
+    <div class="panel" style="padding:36px;display:flex;flex-wrap:wrap;gap:40px;align-items:center;border-radius:24px">
+      <div style="flex:1 1 360px;min-width:0">
+        <p class="eyebrow blue">Cartographie des compétences</p>
+        <h2 style="font-size:clamp(28px,3.6vw,36px);margin-top:8px">Qui sait faire quoi, et où, dans tout le pays.</h2>
+        <p class="muted" style="margin-top:16px;max-width:52ch">Chaque membre indique ses compétences principales et sa ville. La carte révèle les forces de chaque territoire et aide les projets à trouver un accompagnateur près de chez eux.</p>
+        ${topSkills(6).length ? `<div class="chips" style="margin-top:18px">${topSkills(6).map(([s]) => `<span class="chip blue">${esc(s)}</span>`).join('')}</div>` : `<p class="small muted" style="margin-top:18px">Les compétences apparaîtront ici avec les premières inscriptions.</p>`}
+        <a class="btn blue" style="margin-top:24px" href="#competences">Explorer la carte</a>
+      </div>
+      <div style="flex:1 1 400px;min-width:0">${mapHTML('', false)}</div>
+    </div>
+  </section>
+
+  <section class="wrap section">
+    <div class="shead"><div><p class="eyebrow yellow">Événements virtuels</p><h2>Débattre, contribuer, produire ensemble</h2></div><a class="link" href="#evenements">Tout l'agenda →</a></div>
+    <div class="grid g2">${EVENTS.slice(0,2).map(evCard).join('')}</div>
+  </section>
+
+  <section class="wrap section" style="padding-bottom:88px">
+    <div class="band">
+      <div style="flex:1 1 440px;min-width:0"><h2 style="font-size:clamp(26px,3.4vw,36px)">Votre compétence peut changer un projet.</h2><p style="margin-top:10px;color:var(--ink-band-muted)">Inscription gratuite. Votre profil n'apparaît sur la carte que si vous l'acceptez.</p></div>
+      <div style="display:flex;flex-wrap:wrap;gap:12px"><a class="btn yellow" href="#inscription">Créer mon profil</a><a class="btn outline-light" href="#projets" data-act="propose">Proposer un projet</a></div>
+    </div>
+  </section>`;
+}
+
+function evCard(e){
+  const reg = S.evReg.includes(e.id);
+  return `<div class="panel ev">
+    <div class="date" style="background:${e.live?'var(--yellow)':'var(--blue-soft)'};color:${e.live?'var(--on-yellow)':'var(--blue-ink)'}">${esc(e.m)}<b>${esc(e.j)}</b></div>
+    <div style="display:flex;flex-direction:column;gap:6px;min-width:0;flex:1">
+      <span class="small" style="font-weight:600;color:var(--green)">${esc(e.type)} · ${esc(e.h)}${e.live?' · <span style="color:var(--live)">en direct</span>':''}</span>
+      <strong style="font-family:var(--f-display);font-size:19px;line-height:1.25">${esc(e.titre)}</strong>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
+        ${e.live ? `<a class="btn dark" href="#evenements">Rejoindre le direct</a>` : `<button class="btn ${reg?'ghost':'primary'}" data-act="evreg" data-v="${esc(e.id)}" aria-pressed="${reg}">${reg?ico('check',18,2.2)+' Inscrit':"S'inscrire"}</button>`}
+      </div>
+    </div></div>`;
+}
+
+/* ---------- Projets ---------- */
+function vProjets(){
+  const cats = ['Tous', ...new Set(PROJECTS.map(p => p.cat))];
+  const propCats = ['Agriculture','Éducation','Emploi des jeunes','Environnement','Santé','Énergie'];
+  return `<div class="wrap">
+    <div class="page-head"><p class="eyebrow">Projets</p><h1>Projets à soutenir</h1><p class="lead muted">Chaque projet est vérifié avant publication. Soutenez-le par un don, ou proposez vos compétences aux bénéficiaires.</p></div>
+    <div class="panel filters" role="search">
+      <label class="field" style="flex:2 1 240px">Rechercher<input id="pq" type="search" placeholder="Titre, ville, besoin…" value="${esc(S.q)}"></label>
+      <label class="field" style="flex:1 1 180px">Province<select id="pprov"><option value="">Toutes</option>${PROVINCES.map(p => `<option ${S.prov===p.n?'selected':''}>${p.n}</option>`).join('')}</select></label>
+    </div>
+    <div class="tabs" style="margin-top:16px" role="group" aria-label="Thème">${cats.map(c => `<button class="tab" data-act="pcat" data-v="${esc(c)}" aria-pressed="${S.cat===c}">${esc(c)}</button>`).join('')}</div>
+    <div id="plist" style="margin-top:24px"></div>
+    <section id="proposer" class="panel" style="margin-block:56px 88px;padding:28px;border-radius:22px">
+      <p class="eyebrow">Vous portez un projet ?</p>
+      <h2 style="font-size:30px;margin-top:8px">Proposer un projet</h2>
+      <p class="muted" style="margin-top:8px;max-width:62ch">Décrivez votre projet en quelques lignes. L'équipe de modération vous recontacte pour compléter le dossier (budget détaillé, pièces justificatives) avant publication.</p>
+      ${ST.uid ? '' : `<div class="notice warn" style="margin-top:16px"><a href="#connexion">Connectez-vous</a> ou <a href="#inscription">créez votre profil</a> pour proposer un projet.</div>`}
+      <form id="fProp" class="grid" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr));margin-top:20px">
+        <label class="field">Titre du projet<input id="prTitre" required maxlength="120" placeholder="ex. Atelier de couture solidaire"></label>
+        <label class="field">Thème<select id="prCat">${propCats.map(c => `<option>${c}</option>`).join('')}<option>Autre</option></select></label>
+        <label class="field">Province<select id="prProv">${PROVINCES.map(p => `<option>${p.n}</option>`).join('')}</select></label>
+        <label class="field">Montant recherché (FCFA)<input id="prMont" type="number" min="0" step="50000" placeholder="ex. 3 000 000"></label>
+        <label class="field" style="grid-column:1/-1">Bénéficiaires et objectif<textarea id="prDesc" rows="3" required maxlength="2000" placeholder="Qui en bénéficie, et ce qui change grâce au projet"></textarea></label>
+        <label class="field" style="grid-column:1/-1">Compétences recherchées <span class="hint">séparées par des virgules</span><input id="prSkills" placeholder="ex. comptabilité, marketing"></label>
+        <div style="grid-column:1/-1;display:flex;gap:12px;align-items:center;flex-wrap:wrap"><button class="btn primary" type="submit">Envoyer pour vérification</button><span class="small muted">Réponse sous 10 jours ouvrés.</span></div>
+      </form>
+      <div id="propOk" hidden class="notice" style="margin-top:16px"></div>
+      <div id="mySubs"></div>
+    </section>
+  </div>`;
+}
+function renderPList(){
+  if(!$('#plist')) return;
+  const q = S.q.trim().toLowerCase();
+  const list = PROJECTS.filter(p => (S.cat==='Tous' || p.cat===S.cat) && (!S.prov || p.province===S.prov || p.national) &&
+    (!q || [p.titre,p.ville,p.province,p.resume,...(p.besoins||[]).map(b=>b.c)].join(' ').toLowerCase().includes(q)));
+  $('#plist').innerHTML = `<p class="small muted" style="margin-bottom:14px">${list.length} projet${list.length>1?'s':''}</p>` +
+    (list.length ? `<div class="grid g3">${list.map(pcard).join('')}</div>` : `<div class="panel" style="padding:28px"><strong>Aucun projet ne correspond.</strong><p class="muted" style="margin-top:6px">Essayez une autre province ou un autre thème.</p></div>`);
+}
+const SUB_STATUTS = {approuve:['Approuvé et publié','green'], refuse:['Refusé','red'], complements:['Compléments demandés','yellow']};
+function renderMySubs(){
+  const el = $('#mySubs'); if(!el) return;
+  const list = S.mySubs || [];
+  if(!list.length || !ST.uid){ el.innerHTML = ''; return; }
+  el.innerHTML = `<h3 style="font-size:20px;margin-top:28px">Mes projets soumis</h3><div style="display:flex;flex-direction:column;gap:10px;margin-top:12px">${list.slice().reverse().map(s => {
+    const d = SUB_STATUTS[s.statut];
+    return `<div class="panel" style="padding:16px;display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center"><div style="min-width:0;flex:1 1 260px"><strong>${esc(s.titre)}</strong><p class="tiny muted" style="margin-top:2px">Envoyé ${esc(when(s.at))}${s.note ? ` · Note de l'équipe : ${esc(s.note)}` : ''}</p></div><div style="display:flex;gap:12px;align-items:center">${d ? `<span class="chip ${d[1]}" style="font-weight:600">${d[0]}</span>` : `<span class="chip" style="font-weight:600;background:var(--blue-soft);color:var(--blue-ink)">En attente de vérification</span>`}${s.statut === 'approuve' ? `<a class="link" href="#projet-c-${esc(s.id)}">Voir la fiche</a>` : ''}</div></div>`; }).join('')}</div>`;
+}
+
+function projetDetails(p){
+  let h = '';
+  if(p.chiffres) h += `<section style="margin-top:32px"><h2 style="font-size:24px">Le projet en bref</h2><div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr));margin-top:14px">${p.chiffres.map(([v,l]) => `<div style="border-top:4px solid var(--yellow);padding-top:12px"><p class="num" style="font-family:var(--f-display);font-size:40px;font-weight:700;line-height:1">${esc(v)}</p><p class="small muted" style="margin-top:6px">${esc(l)}</p></div>`).join('')}</div></section>`;
+  if(p.criteres) h += `<section style="margin-top:32px"><h2 style="font-size:24px">Qui peut candidater</h2><div style="display:flex;flex-wrap:wrap;gap:16px;margin-top:14px;align-items:flex-start"><ul style="flex:2 1 320px;margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px">${p.criteres.map(c => `<li>${esc(c)}</li>`).join('')}</ul>${p.priorites ? `<div class="panel" style="flex:1 1 240px;padding:18px;border:2px solid var(--yellow)"><strong>Priorités et sélection</strong><p class="small muted" style="margin-top:6px">${esc(p.priorites)}</p></div>` : ''}</div></section>`;
+  if(p.repartition) h += `<section style="margin-top:32px"><h2 style="font-size:24px">Répartition de chaque don</h2><div role="img" aria-label="${esc(p.repartition.map(r => r[0]+' % '+r[1]).join(', '))}" style="display:flex;height:22px;border-radius:99px;overflow:hidden;margin-top:14px">${p.repartition.map(r => `<span style="width:${+r[0]}%;background:${esc(r[2])}"></span>`).join('')}</div><div style="display:flex;flex-direction:column;gap:8px;margin-top:12px">${p.repartition.map(r => `<p class="small" style="display:flex;gap:10px;align-items:center"><span style="width:14px;height:14px;border-radius:4px;background:${esc(r[2])};flex:none"></span><strong class="num">${+r[0]} %</strong> ${esc(r[1])}</p>`).join('')}</div></section>`;
+  if(p.objectifs) h += `<section style="margin-top:32px"><h2 style="font-size:24px">Objectifs mesurables</h2><div class="panel" style="margin-top:14px;overflow:hidden">${p.objectifs.map(([v,l],i) => `<div style="display:flex;gap:16px;align-items:baseline;padding:13px 18px;${i?'border-top:1px solid var(--line)':''}"><strong class="num" style="flex:0 0 120px;font-family:var(--f-display);font-size:20px;color:var(--yellow-ink)">${esc(v)}</strong><span>${esc(l)}</span></div>`).join('')}</div></section>`;
+  if(p.calendrier) h += `<section style="margin-top:32px"><h2 style="font-size:24px">Calendrier</h2><ol style="list-style:none;margin:14px 0 0;padding:0;display:flex;flex-direction:column;gap:0">${p.calendrier.map(([d,t]) => `<li style="display:flex;gap:16px;padding:10px 0;border-bottom:1px solid var(--line)"><strong style="flex:0 0 130px;${d.startsWith('Oct. 2027')?'color:var(--yellow-ink)':''}">${esc(d)}</strong><span class="muted">${esc(t)}</span></li>`).join('')}</ol></section>`;
+  return h;
+}
+function accListHTML(p){
+  const uids = offersFor(p.id);
+  if(!uids.length) return `<p class="small muted">Aucune proposition pour l'instant. Soyez le premier à proposer votre aide.</p>`;
+  return uids.map((u,i) => { const m = MEMBERS.find(x => x.uid === u); const last = ENG.filter(e => e.uid === u && e.projet === p.id).pop();
+    return `<div style="display:flex;gap:12px;align-items:center">${avatar(authorName(u),i,m && m.photo)}<div style="min-width:0"><p style="font-weight:600;font-size:15px">${esc(authorName(u))}${last && modStatus('eng:' + last.id) === 'accepte' ? ' <span class="chip green" style="font-size:12px;padding:1px 8px">Acceptée</span>' : ''}</p><p class="tiny muted">${esc(last ? last.besoin : '')}${m && m.ville ? ' · ' + esc(m.ville) : ''}</p></div></div>`; }).join('');
+}
+function vProjet(id){
+  const p = PROJECTS.find(x => x.id === id);
+  if(!p) return `<div class="wrap page-head" style="padding-bottom:88px"><h1>${ST.status === 'loading' ? 'Chargement…' : 'Projet introuvable'}</h1><p class="lead muted">${ST.status === 'loading' ? '' : `Ce projet n'existe pas ou a été clôturé. <a class="link" href="#projets">Voir les projets</a>`}</p></div>`;
+  const total = (p.budget || []).reduce((s,b) => s + b[1], 0);
+  const open = (p.besoins || []).filter(b => b.s !== 'Pourvu');
+  const amounts = [5000,10000,25000,50000];
+  return `<div class="wrap">
+    <p class="small muted" style="padding-top:24px"><a href="#accueil" style="text-decoration:none">Accueil</a> / <a href="#projets" style="text-decoration:none">Projets</a> / <span style="color:var(--fg)">${esc(p.titre)}</span></p>
+    <div class="split" style="padding-top:20px">
+      <div class="main">
+        <div class="chips"><span class="chip green" style="font-weight:600">${esc(p.cat)}</span><span class="chip" style="font-weight:600">${ico('pin',14,2)} ${esc(lieu(p))}</span>${p.statut ? `<span class="chip yellow" style="font-weight:600">${esc(p.statut)}</span>` : `<span class="chip" style="background:var(--fg);color:var(--bg);font-weight:600">${ico('check',14,2.4)} Projet vérifié</span>`}${p.exemple ? '<span class="chip red" style="font-weight:600">Projet d\'exemple</span>' : ''}</div>
+        <h1 style="font-size:clamp(30px,4.4vw,44px);margin-top:16px">${esc(p.titre)}</h1>
+        <p class="muted" style="font-size:18px;margin-top:10px">Porté par ${esc(p.porteur)} · ${esc(p.benef)}</p>
+        <div class="pimg" style="height:320px;border-radius:20px;margin-top:22px;background:var(--${p.tint || 'blue-soft'});color:var(--fg);justify-content:center;align-items:center">${ico(CATICO[p.cat]||'heart',96,1)}</div>
+        <section style="margin-top:32px"><h2 style="font-size:24px">Le projet</h2><p style="margin-top:10px;font-size:17px;line-height:1.65;max-width:68ch;white-space:pre-line">${esc(p.desc)}</p></section>
+        ${projetDetails(p)}
+        <section style="margin-top:32px"><h2 style="font-size:24px">Budget prévisionnel</h2>
+          <div class="panel budget num" style="margin-top:14px;overflow:hidden">${(p.budget || []).map(b => `<div><span>${esc(b[0])}</span><span>${fcfa(b[1])}</span></div>`).join('')}<div><span>Total</span><span>${fcfa(total)}</span></div></div>
+          <p class="small muted" style="margin-top:10px">${esc(p.budgetNote || 'Fonds placés en séquestre et débloqués en 3 paliers, sur présentation des justificatifs.')}</p></section>
+        ${(p.besoins || []).length ? `<section style="margin-top:32px"><h2 style="font-size:24px">Besoins d'accompagnement</h2><p class="muted" style="margin-top:6px">Les bénéficiaires recherchent des membres prêts à partager leurs compétences.</p>
+          <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(230px,1fr));margin-top:16px">${p.besoins.map(b => `<div class="panel need"><strong>${esc(b.c)}</strong><p class="small muted" style="margin-top:4px">${esc(b.d)}</p><p class="tiny" style="margin-top:10px;font-weight:600;color:${b.s==='Pourvu'?'var(--muted)':'var(--green)'}">${b.s==='Pourvu'?'Pourvu':'Recherche en cours'}</p></div>`).join('')}</div></section>` : ''}
+        ${p.maj ? `<section style="margin-top:32px"><h2 style="font-size:24px">Dernière mise à jour</h2><div class="panel" style="padding:20px;margin-top:14px"><p class="tiny muted">${esc(p.majDate || '')}</p><p style="margin-top:6px">${esc(p.maj)}</p></div>${p.source ? `<p class="tiny muted" style="margin-top:12px">Source : ${esc(p.source)}</p>` : ''}</section>` : ''}
+      </div>
+      <aside class="side">
+        <div class="panel" style="padding:24px;border-radius:20px" id="fundBox">
+          <p class="num" style="font-family:var(--f-display);font-size:30px;font-weight:700" id="pColl">${fcfa(p.collecte)}</p>
+          <p class="muted small">collectés sur un objectif de ${fcfa(p.objectif)}</p>
+          <div style="margin-top:14px" id="pBar">${bar(pct(p))}</div>
+          <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:16px;text-align:center" class="num">
+            <div><b style="font-size:20px" id="pDon">${p.donateurs}</b><p class="tiny muted">donateurs</p></div>
+            <div><b style="font-size:20px" id="pAcc">${accCount(p)}</b><p class="tiny muted">accompagnateurs</p></div>
+            <div>${p.jours != null ? `<b style="font-size:20px">${p.jours}</b><p class="tiny muted">jours restants</p>` : `<b style="font-size:20px">${esc((p.lancement||['—'])[0])}</b><p class="tiny muted">${esc((p.lancement||['','date à préciser'])[1])}</p>`}</div>
+          </div>
+          <p style="margin:24px 0 8px;font-weight:600" id="modeLbl">Je contribue en tant que</p>
+          <div class="seg" role="tablist" aria-labelledby="modeLbl">
+            <button role="tab" data-act="setmode" data-v="don" aria-selected="${S.mode==='don'}">Donateur</button>
+            <button role="tab" data-act="setmode" data-v="acc" aria-selected="${S.mode==='acc'}">Accompagnateur</button>
+          </div>
+          <form id="fDon" data-id="${esc(p.id)}" ${S.mode==='don'?'':'hidden'} style="margin-top:18px;display:flex;flex-direction:column;gap:14px">
+            <fieldset style="border:none;padding:0;margin:0"><legend class="small" style="font-weight:600;margin-bottom:8px">Montant du don</legend>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${amounts.map(a => `<label class="opt num" style="justify-content:center;font-weight:600"><input type="radio" name="amt" value="${a}" ${S.amount===a?'checked':''} class="sr">${nf.format(a)} FCFA</label>`).join('')}</div>
+            </fieldset>
+            <label class="field">Autre montant (FCFA)<input id="amtOther" type="number" min="500" step="500" placeholder="ex. 15 000"></label>
+            <fieldset style="border:none;padding:0;margin:0;display:flex;flex-direction:column;gap:8px"><legend class="small" style="font-weight:600;margin-bottom:8px">Moyen de paiement</legend>
+              <label class="opt"><input type="radio" name="pay" value="mm" checked> Mobile Money (Airtel Money, Moov Money)</label>
+              <label class="opt"><input type="radio" name="pay" value="cb"> Carte bancaire (Visa, Mastercard)</label>
+              <label class="opt"><input type="radio" name="pay" value="paypal"> PayPal (diaspora, payé en euros)</label>
+              <label class="opt"><input type="radio" name="pay" value="vir"> Virement bancaire (diaspora)</label>
+            </fieldset>
+            <label class="field" id="phoneField">Numéro Mobile Money<input id="donPhone" type="tel" autocomplete="tel" maxlength="30" placeholder="+241 77 12 34 56"></label>
+            ${ST.uid ? '' : `<label class="field">E-mail pour le reçu <span class="hint">facultatif</span><input id="donMail" type="email" autocomplete="email" maxlength="120"></label>`}
+            <label class="small" style="display:flex;gap:10px;align-items:flex-start"><input type="checkbox" id="anon" style="margin-top:4px"> Rester anonyme sur la page du projet</label>
+            <button class="btn primary block" type="submit" id="donBtn">Donner ${nf.format(S.amount)} FCFA</button>
+            <p class="tiny muted" style="text-align:center" id="payNote"></p>
+          </form>
+          <form id="fAcc" data-id="${esc(p.id)}" ${S.mode==='acc'?'':'hidden'} style="margin-top:18px;display:flex;flex-direction:column;gap:14px">
+            ${open.length ? `
+            <label class="field">Besoin auquel je réponds<select id="accNeed">${open.map(b => `<option>${esc(b.c)}</option>`).join('')}<option>Autre compétence</option></select></label>
+            <label class="field">Format<select id="accFmt"><option>À distance</option><option>Sur place (${esc(p.ville || 'au Gabon')})</option><option>Mixte</option></select></label>
+            <label class="field">Disponibilité<select id="accDispo"><option>1 à 2 h par semaine</option><option>Une journée par mois</option><option>Mission ponctuelle</option></select></label>
+            <label class="field">Message au porteur du projet <span class="hint">lu par l'équipe de modération uniquement</span><textarea id="accMsg" rows="3" required maxlength="1500" placeholder="Votre expérience et ce que vous proposez"></textarea></label>
+            <button class="btn blue block" type="submit">Proposer mon accompagnement</button>
+            <p class="tiny muted" style="text-align:center">${S.me ? 'Votre profil et votre proposition apparaîtront dans les activités de la communauté (sans le message).' : '<a href="#inscription">Créez votre profil</a> pour proposer votre aide.'}</p>`
+            : `<div class="notice">Tous les besoins d'accompagnement sont pourvus. Vous pouvez toujours soutenir le projet par un don.</div>`}
+          </form>
+          <div id="contribOk" hidden class="notice" style="margin-top:16px"></div>
+        </div>
+        <div class="panel" style="padding:22px;border-radius:20px">
+          <p style="font-weight:600">Ils proposent leur aide</p>
+          <div id="accList" style="display:flex;flex-direction:column;gap:12px;margin-top:14px">${accListHTML(p)}</div>
+        </div>
+        <div class="panel" style="padding:22px;border-radius:20px;background:var(--surface);color:var(--fg);border:2px solid var(--yellow)">
+          <p style="font-weight:600">Porteur du projet</p>
+          <p style="margin-top:6px;color:var(--ink-band-muted);font-size:15px">${esc(p.porteur)} · ${esc(p.porteurNote || 'statuts et identité vérifiés')}</p>
+        </div>
+      </aside>
+    </div>
+  </div>`;
+}
+
+/* ---------- Réseau de compétences ---------- */
+function vCompetences(){
+  const skills = topSkills(6); const max = skills.length ? skills[0][1] : 1;
+  return `<div class="wrap">
+    <div class="page-head"><p class="eyebrow blue">Réseau de compétences</p><h1>La carte des talents de la communauté</h1><p class="lead muted">Trouvez un accompagnateur, un intervenant ou un partenaire selon sa compétence et sa province. Seuls les membres qui l'ont accepté apparaissent.</p></div>
+    <div class="panel filters" role="search">
+      <label class="field" style="flex:2 1 240px">Compétence ou métier<input id="mq" type="search" placeholder="ex. comptabilité, agronomie" value="${esc(S.mq)}"></label>
+      <label class="field" style="flex:1 1 170px">Province<select id="mprov"><option value="">Toutes</option>${PROVINCES.map(p => `<option ${S.mprov===p.n?'selected':''}>${p.n}</option>`).join('')}<option ${S.mprov==='Diaspora'?'selected':''}>Diaspora</option></select></label>
+      <label class="field" style="flex:1 1 170px">Disponible pour<select id="mdispo"><option value="">Tout type</option>${Object.entries(DISPO).map(([k,v]) => `<option value="${k}" ${S.mdispo===k?'selected':''}>${v}</option>`).join('')}</select></label>
+    </div>
+    <div class="split">
+      <section class="side" style="flex:1 1 400px">
+        <div class="panel" style="padding:24px;border-radius:20px">
+          <div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap"><h2 style="font-size:21px">Membres par province</h2><span class="tiny muted">Touchez une province pour filtrer</span></div>
+          <div id="mapBox" style="margin-top:16px"></div>
+          <button class="opt" data-act="mprov" data-v="Diaspora" aria-pressed="${S.mprov==='Diaspora'}" style="width:100%;margin-top:14px;justify-content:space-between;border-style:dashed" id="diasBtn"><strong>Diaspora</strong><span class="small muted num" id="diasN"></span></button>
+          <h3 style="font-size:17px;margin-top:26px">Compétences les plus représentées</h3>
+          <div style="display:flex;flex-direction:column;gap:10px;margin-top:12px">${skills.length ? '' : "<p class=\"small muted\">Aucune compétence déclarée pour l'instant.</p>"}${skills.map(([s,n]) => `<div><div style="display:flex;justify-content:space-between" class="small"><span>${esc(s)}</span><span class="muted num">${n}</span></div><div style="margin-top:4px">${bar(Math.round(n/max*100),'blue')}</div></div>`).join('')}</div>
+        </div>
+      </section>
+      <section class="main">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap"><h2 style="font-size:21px" id="mTitle">Profils</h2><span class="small muted num" id="mCount"></span></div>
+        <div id="mlist" style="margin-top:16px"></div>
+        <div class="band" style="margin-top:20px;padding:24px;border-radius:18px"><p style="flex:1 1 300px">Vous avez une compétence utile ? <span style="color:var(--ink-band-muted)">Ajoutez votre profil pour apparaître sur la carte.</span></p><a class="btn yellow" href="#inscription">${S.me ? 'Modifier mon profil' : 'Ajouter mon profil'}</a></div>
+      </section>
+    </div>
+  </div>`;
+}
+function contactBlock(m){
+  const c = ST.admin ? (CONTACTS[m.uid] || {}) : {};
+  const email = m.email || c.email || '', tel = m.tel || c.tel || '';
+  const rows = [];
+  if(email) rows.push(`<span>E-mail : <span style="user-select:all;color:var(--fg);font-weight:600;overflow-wrap:anywhere">${esc(email)}</span></span>`);
+  if(tel) rows.push(`<span>Tél. : <span style="user-select:all;color:var(--fg);font-weight:600">${esc(tel)}</span></span>`);
+  if(ST.admin){
+    const loc = [c.quartier, m.ville, m.pays].filter(Boolean).map(esc).join(', ');
+    if(loc) rows.push(`<span>Localisation : ${loc}</span>`);
+    if(c.gps && isFinite(c.gps.lat) && isFinite(c.gps.lng)) rows.push(`<a href="https://www.openstreetmap.org/?mlat=${+c.gps.lat}&mlon=${+c.gps.lng}#map=15/${+c.gps.lat}/${+c.gps.lng}" target="_blank" rel="noopener noreferrer" style="color:var(--blue);font-weight:600">Voir le point GPS (${+c.gps.lat}, ${+c.gps.lng})</a>`);
+  }
+  if(!rows.length) return '';
+  return `<div class="small muted" style="display:flex;flex-direction:column;gap:2px;border-top:1px solid var(--line);padding-top:10px">${rows.join('')}${ST.admin && !m.email ? '<span class="tiny">Visible par les administrateurs uniquement</span>' : ''}</div>`;
+}
+function renderMembers(){
+  if(!$('#mlist')) return;
+  const q = S.mq.trim().toLowerCase();
+  const list = MEMBERS.filter(m => (!S.mprov || m.province===S.mprov) && (!S.mdispo || m.dispo.includes(S.mdispo)) &&
+    (!q || [m.nom,m.metier,m.ville,...m.skills].join(' ').toLowerCase().includes(q)));
+  $('#mapBox').innerHTML = mapHTML(S.mprov, true);
+  $('#diasBtn').setAttribute('aria-pressed', S.mprov==='Diaspora');
+  $('#diasN').textContent = MEMBERS.filter(m=>m.province==='Diaspora').length + ' membres hors du Gabon';
+  $('#mTitle').textContent = 'Profils · ' + (S.mprov || 'tout le pays');
+  $('#mCount').textContent = list.length + ' résultat' + (list.length>1?'s':'');
+  $('#mlist').innerHTML = list.length ? `<div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(280px,1fr))">${list.map((m,i) => `
+    <article class="panel mcard">
+      <div style="display:flex;gap:12px;align-items:center">${avatar(m.nom,i,m.photo,'lg')}<div style="min-width:0"><p style="font-weight:700">${esc(m.nom)}${m.isMe?' <span class="chip yellow" style="font-size:12px">Vous</span>':''}${modStatus('membre:'+m.uid)==='verifie'?' <span class="chip green" style="font-size:12px">Profil vérifié</span>':''}${ST.admin && modStatus('membre:'+m.uid)==='masque'?' <span class="chip red" style="font-size:12px">Masqué</span>':''}${m.isMe && !m.visible ? ' <span class="chip" style="font-size:12px">Non visible sur la carte</span>' : ''}</p><p class="small muted">${esc(m.metier)} · ${esc(m.ville)}${m.province!=='Diaspora'?', '+esc(m.province):' (diaspora)'}</p></div></div>
+      <div class="chips">${m.skills.map(s => `<span class="chip blue">${esc(s)}</span>`).join('')}</div>
+      <p class="small" style="color:var(--green);font-weight:600">${m.dispo.map(d => DISPO[d]).filter(Boolean).join(' · ')}</p>
+      ${contactBlock(m)}
+      <div style="display:flex;gap:8px;margin-top:auto;align-items:center">${m.isMe ? `<a class="btn ghost" style="flex:1" href="#inscription">Modifier mon profil</a>` : (m.email ? `<button class="btn ghost" style="flex:1" data-act="copy" data-v="${esc(m.email)}">Copier l'e-mail</button>` : `<button class="btn ghost" style="flex:1" data-act="contact">Contacter</button>`)}${ST.admin && !m.isMe ? `<button class="del" data-act="delm" data-v="${esc(m.uid)}">Retirer de la carte</button>` : ''}</div>
+    </article>`).join('')}</div>` : MEMBERS.length
+      ? `<div class="empty"><strong>Aucun membre ne correspond.</strong><p class="muted" style="margin-top:6px">Élargissez la recherche ou retirez le filtre de province.</p></div>`
+      : `<div class="empty"><strong>${ST.status==='loading' ? 'Chargement des membres…' : "Aucun membre inscrit pour l'instant."}</strong><p class="muted" style="margin-top:6px">Les profils des membres qui acceptent d'être visibles s'affichent ici et sur la carte.</p><a class="btn primary" style="margin-top:14px" href="#inscription">Être le premier inscrit</a></div>`;
+}
+
+/* ---------- Comptes : connexion, inscription, mot de passe ---------- */
+const PWD_RULES = [['len','Au moins 8 caractères', v => v.length >= 8],['maj','Une majuscule', v => /[A-ZÀ-Ý]/.test(v)],['min','Une minuscule', v => /[a-zà-ÿ]/.test(v)],['num','Un chiffre', v => /\d/.test(v)],['spe','Un caractère spécial (! ? @ # …)', v => /[^A-Za-zÀ-ÿ0-9]/.test(v)]];
+function pwdFields(label){
+  return `<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr))">
+      <label class="field">${label || 'Mot de passe'}
+        <span style="display:flex;gap:6px"><input id="iPwd" type="password" autocomplete="new-password" maxlength="128" required style="flex:1"><button type="button" class="icon-btn" data-act="pwdshow" aria-label="Afficher le mot de passe" aria-pressed="false" style="flex:none">${ico('eye',20)}</button></span>
+      </label>
+      <label class="field">Confirmer le mot de passe<input id="iPwd2" type="password" autocomplete="new-password" maxlength="128" required></label>
+    </div>
+    <div>
+      <div style="display:flex;align-items:center;gap:10px"><div class="bar" style="flex:1" role="presentation"><i id="pwdBar" style="width:0%"></i></div><span class="tiny" id="pwdLbl" style="font-weight:600;min-width:70px;text-align:right">—</span></div>
+      <ul id="pwdRules" style="list-style:none;margin:10px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:6px 16px" class="tiny muted">${PWD_RULES.map(r => `<li data-rule="${r[0]}">○ ${r[1]}</li>`).join('')}<li data-rule="match">○ Les deux saisies sont identiques</li></ul>
+    </div>`;
+}
+function updatePwd(){
+  if(!$('#pwdBar')) return;
+  const v = $('#iPwd').value || '', v2 = ($('#iPwd2') && $('#iPwd2').value) || '';
+  const ok = PWD_RULES.map(r => r[2](v)), score = ok.filter(Boolean).length + (v.length >= 12 ? 1 : 0);
+  const lv = !v ? ['—', 0, 'var(--muted)'] : score <= 2 ? ['Faible', 25, '#C2272D'] : score <= 4 ? ['Moyen', 55, '#B08400'] : score === 5 ? ['Bon', 80, '#1F63C4'] : ['Fort', 100, '#1450A3'];
+  $('#pwdBar').style.width = lv[1] + '%'; $('#pwdBar').style.background = lv[2];
+  $('#pwdLbl').textContent = lv[0]; $('#pwdLbl').style.color = lv[2];
+  document.querySelectorAll('#pwdRules li').forEach(li => {
+    const k = li.dataset.rule, i = PWD_RULES.findIndex(r => r[0] === k), pass = k === 'match' ? (v && v === v2) : ok[i];
+    li.textContent = (pass ? '✓ ' : '○ ') + li.textContent.slice(2);
+    li.style.color = pass ? 'var(--green)' : ''; li.style.fontWeight = pass ? '600' : '';
+  });
+}
+function checkPwd(){
+  const v = $('#iPwd').value, v2 = $('#iPwd2').value;
+  const miss = PWD_RULES.filter(r => !r[2](v));
+  if(miss.length){ toast('Mot de passe trop faible : ' + miss.map(r => r[1].toLowerCase()).join(', ') + '.'); $('#iPwd').focus(); return null; }
+  if(v !== v2){ toast('Les deux mots de passe ne sont pas identiques.'); $('#iPwd2').focus(); return null; }
+  return v;
+}
+function vConnexion(){
+  if(ST.uid) return `<div class="wrap auth"><div class="page-head"><h1>Vous êtes connecté</h1><p class="lead muted">Compte : ${esc(ST.email)}</p></div><div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px"><a class="btn primary" href="#inscription">Mon profil</a><a class="btn ghost" href="#compte">Mon compte</a></div></div>`;
+  const forgot = S.loginTab === 'forgot';
+  return `<div class="wrap auth">
+    <div class="page-head"><p class="eyebrow">Espace membre</p><h1>${forgot ? 'Mot de passe oublié' : 'Se connecter'}</h1><p class="lead muted">${forgot ? 'Indiquez votre adresse e-mail : vous recevrez un lien pour choisir un nouveau mot de passe.' : 'Retrouvez votre profil, vos contributions et vos propositions.'}</p></div>
+    ${forgot ? `<form id="fForgot" class="panel" style="padding:24px;margin-top:20px;display:flex;flex-direction:column;gap:14px;border-radius:20px">
+        <label class="field">Adresse e-mail<input id="fgMail" type="email" required autocomplete="email" maxlength="120"></label>
+        <button class="btn primary" type="submit">Recevoir le lien</button>
+        <button class="link" type="button" data-act="logintab" data-v="login" style="background:none;border:none;cursor:pointer;align-self:flex-start">← Revenir à la connexion</button>
+      </form>`
+    : `<form id="fLogin" class="panel" style="padding:24px;margin-top:20px;display:flex;flex-direction:column;gap:14px;border-radius:20px">
+        <label class="field">Adresse e-mail<input id="lgMail" type="email" required autocomplete="email" maxlength="120"></label>
+        <label class="field">Mot de passe<input id="lgPwd" type="password" required autocomplete="current-password" maxlength="128"></label>
+        <button class="btn primary" type="submit">Se connecter</button>
+        <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><button class="link" type="button" data-act="logintab" data-v="forgot" style="background:none;border:none;cursor:pointer">Mot de passe oublié ?</button><a class="link" href="#inscription">Créer un compte</a></div>
+      </form>`}
+    <div id="authOk" hidden class="notice" style="margin-top:16px"></div>
+  </div>`;
+}
+function vReset(token){
+  return `<div class="wrap auth">
+    <div class="page-head"><p class="eyebrow">Espace membre</p><h1>Nouveau mot de passe</h1><p class="lead muted">Choisissez un nouveau mot de passe pour votre compte.</p></div>
+    <form id="fReset" data-token="${esc(token)}" class="panel" style="padding:24px;margin-top:20px;display:flex;flex-direction:column;gap:14px;border-radius:20px">
+      ${pwdFields('Nouveau mot de passe')}
+      <button class="btn primary" type="submit">Enregistrer</button>
+    </form>
+  </div>`;
+}
+function vCompte(){
+  if(!ST.uid) return vConnexion();
+  return `<div class="wrap" style="max-width:760px;padding-bottom:88px">
+    <div class="page-head"><p class="eyebrow">Mon compte</p><h1>Mon compte</h1><p class="lead muted">Connecté avec <strong style="color:var(--fg)">${esc(ST.email)}</strong>${ST.admin ? ' · administrateur' : ''}.</p></div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px"><a class="btn primary" href="#inscription">${S.me ? 'Modifier mon profil' : 'Créer mon profil'}</a><button class="btn ghost" data-act="logout">Se déconnecter</button></div>
+    <form id="fPwd" class="panel" style="padding:24px;margin-top:28px;display:flex;flex-direction:column;gap:14px;border-radius:20px">
+      <h2 style="font-size:22px">Changer de mot de passe</h2>
+      <label class="field">Mot de passe actuel<input id="cpOld" type="password" required autocomplete="current-password" maxlength="128"></label>
+      ${pwdFields('Nouveau mot de passe')}
+      <button class="btn primary" type="submit" style="align-self:flex-start">Changer le mot de passe</button>
+    </form>
+    <form id="fDelAcc" class="panel" style="padding:24px;margin-top:20px;display:flex;flex-direction:column;gap:14px;border-radius:20px">
+      <h2 style="font-size:22px">Supprimer mon compte</h2>
+      <p class="small muted">Votre compte, votre profil, vos coordonnées, vos contributions, vos liens et vos propositions sont supprimés définitivement. Les dons déjà effectués restent comptés, sans lien avec vous.</p>
+      <label class="field">Mot de passe pour confirmer<input id="daPwd" type="password" required autocomplete="current-password" maxlength="128"></label>
+      <button class="btn danger" type="submit" style="align-self:flex-start">Supprimer définitivement</button>
+    </form>
+  </div>`;
+}
+
+/* ---------- Inscription et profil ---------- */
+function vInscription(){
+  const me = S.me, ct = S.myContact || {email: ST.email || ''};
+  const newAccount = !ST.uid;
+  return `<div class="wrap" style="max-width:760px">
+    <div class="page-head"><p class="eyebrow">Rejoindre la communauté</p><h1>${me ? 'Votre profil' : 'Créer mon profil'}</h1><p class="lead muted">Vos compétences et votre localisation alimentent la carte des compétences. Vous choisissez ce que les autres membres voient.</p></div>
+    ${me ? `<div class="notice" style="margin-top:16px">Votre profil est enregistré : ${esc(me.nom)}, ${esc(me.ville)}. ${me.visible ? 'Il apparaît sur la carte.' : "Il n'apparaît pas sur la carte."} Vous pouvez le modifier ci-dessous.</div>` : ''}
+    ${newAccount ? `<p class="small muted" style="margin-top:16px">Vous avez déjà un compte ? <a href="#connexion">Connectez-vous</a>.</p>` : ''}
+    <form id="fIns" class="panel" style="padding:28px;margin-block:20px 88px;display:flex;flex-direction:column;gap:18px;border-radius:22px">
+      ${newAccount ? `<fieldset class="panel" style="border-radius:16px;padding:18px;margin:0;display:flex;flex-direction:column;gap:14px;background:var(--surface-2);border-color:var(--line)">
+        <legend class="small" style="font-weight:700;padding:0 6px">Mon compte</legend>
+        <label class="field">Adresse e-mail de connexion<input id="iMail" type="email" required autocomplete="email" maxlength="120" placeholder="nom@exemple.com"></label>
+        ${pwdFields()}
+      </fieldset>` : ''}
+      ${photoField(me)}
+      <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">
+        <label class="field">Nom et prénom<input id="iNom" required autocomplete="name" maxlength="80" value="${esc(me?.nom||'')}"></label>
+        <label class="field">Métier ou activité<input id="iMetier" required maxlength="80" value="${esc(me?.metier||'')}" placeholder="ex. Expert-comptable"></label>
+      </div>
+      <label class="field">Compétences principales <span class="hint">jusqu'à 5, séparées par des virgules</span><input id="iSkills" required value="${esc(me?.skills?.join(', ')||'')}" placeholder="ex. comptabilité, fiscalité, gestion de coopératives"></label>
+      <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">
+        <label class="field">Province <span class="hint">« Diaspora » si vous vivez hors du Gabon</span><select id="iProv">${PROVINCES.map(p => `<option ${me?.province===p.n?'selected':''}>${p.n}</option>`).join('')}<option ${me?.province==='Diaspora'?'selected':''}>Diaspora</option></select></label>
+        <label class="field">Ville<input id="iVille" required maxlength="60" value="${esc(me?.ville||'')}" placeholder="ex. Libreville"></label>
+      </div>
+      <fieldset class="panel" style="border-radius:16px;padding:18px;margin:0;display:flex;flex-direction:column;gap:14px;background:var(--surface-2);border-color:var(--line)">
+        <legend class="small" style="font-weight:700;padding:0 6px">Coordonnées et localisation</legend>
+        <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr))">
+          <label class="field">E-mail de contact <span class="hint">si différent du compte</span><input id="iCMail" type="email" autocomplete="email" maxlength="120" value="${esc(ct.email && ct.email !== ST.email ? ct.email : '')}" placeholder="nom@exemple.com"></label>
+          <label class="field">Téléphone <span class="hint">avec l'indicatif</span><input id="iTel" type="tel" autocomplete="tel" maxlength="30" value="${esc(ct.tel||'')}" placeholder="+241 77 12 34 56"></label>
+        </div>
+        <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr))">
+          <label class="field">Pays de résidence<input id="iPays" required maxlength="60" value="${esc(me?.pays||'Gabon')}" list="paysList"><datalist id="paysList"><option>Gabon</option><option>France</option><option>Cameroun</option><option>Guinée équatoriale</option><option>Congo</option><option>Sénégal</option><option>Côte d'Ivoire</option><option>Belgique</option><option>Canada</option><option>États-Unis</option><option>Royaume-Uni</option></datalist></label>
+          <label class="field">Quartier ou village<input id="iQuartier" maxlength="80" value="${esc(ct.quartier||'')}" placeholder="ex. Nzeng-Ayong, Akébé, Bikondom"></label>
+        </div>
+        <label class="field">Point GPS <span class="hint">facultatif · latitude, longitude, copiées depuis votre application de cartes</span><input id="iGps" inputmode="decimal" maxlength="40" value="${ct.gps ? esc(ct.gps.lat+', '+ct.gps.lng) : ''}" placeholder="ex. 0.4162, 9.4673"></label>
+        <label class="small" style="display:flex;gap:10px;align-items:flex-start"><input type="checkbox" id="iShare" ${me?.partage?'checked':''} style="margin-top:4px"> <span>Montrer mon e-mail et mon téléphone aux membres connectés, sur ma fiche.<span class="muted" style="display:block">Sinon, seuls les administrateurs les voient. Le quartier et le point GPS ne sont jamais publics : ils servent à la cartographie établie par les administrateurs.</span></span></label>
+      </fieldset>
+      <fieldset style="border:none;padding:0;margin:0"><legend class="small" style="font-weight:600;margin-bottom:8px">Je souhaite m'engager pour</legend>
+        <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px">${Object.entries(DISPO).map(([k,v]) => `<label class="opt"><input type="checkbox" name="dispo" value="${k}" ${me?.dispo?.includes(k)||(!me&&k==='acc')?'checked':''}> ${v}</label>`).join('')}</div>
+      </fieldset>
+      <label class="opt" style="justify-content:space-between"><span><strong style="display:block">Apparaître sur la carte des compétences</strong><span class="small muted">Seule votre ville est affichée, jamais votre adresse.</span></span><input type="checkbox" id="iVis" ${me?(me.visible?'checked':''):'checked'} style="width:22px;height:22px"></label>
+      <label class="small" style="display:flex;gap:10px;align-items:flex-start"><input type="checkbox" required ${me ? 'checked' : ''} style="margin-top:4px"> <span>J'accepte la <a href="#apropos">charte de la communauté</a> et le traitement de mes données décrit dans la page À propos.</span></label>
+      <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center"><button class="btn primary" type="submit">${me?'Mettre à jour mon profil':newAccount?'Créer mon compte et mon profil':'Créer mon profil'}</button>${me ? `<button class="btn ghost" type="button" data-act="delme">Retirer mon profil</button>` : ''}</div>
+    </form>
+  </div>`;
+}
+function photoField(me){
+  const id = currentPhoto(), nom = (me && me.nom) || '';
+  return `<div style="display:flex;gap:20px;align-items:center;flex-wrap:wrap">
+    <span id="phPrev">${avatar(nom || '?', 0, id, 'xl')}</span>
+    <div style="display:flex;flex-direction:column;gap:8px;min-width:0;flex:1 1 240px">
+      <span style="font-size:14px;font-weight:600">Photo de profil <span class="hint">facultative · JPG, PNG ou WebP</span></span>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <input id="iPhoto" type="file" accept="image/jpeg,image/png,image/webp" class="sr">
+        <label for="iPhoto" class="btn ghost" id="phPick" style="cursor:pointer">${id ? 'Changer la photo' : 'Choisir une photo'}</label>
+        <button type="button" class="btn ghost" data-act="phdel" id="phDel" ${id ? '' : 'hidden'}>Retirer la photo</button>
+      </div>
+      <span class="tiny muted" id="phMsg" role="status">Elle s'affiche sur votre fiche, dans la carte des compétences et auprès des projets que vous accompagnez.</span>
+    </div>
+  </div>`;
+}
+/* La photo choisie reste dans le navigateur jusqu'à l'enregistrement du profil */
+function currentPhoto(){ return S.photoDraft !== undefined ? ((S.photoDraft && S.photoDraft.url) || '') : ((S.me && S.me.photo) || ''); }
+function updatePhotoField(){
+  if(!$('#phPrev')) return;
+  const id = currentPhoto(), nom = ($('#iNom') && $('#iNom').value.trim()) || (S.me && S.me.nom) || '?';
+  $('#phPrev').innerHTML = avatar(nom, 0, id, 'xl');
+  $('#phDel').hidden = !id;
+  $('#phPick').textContent = id ? 'Changer la photo' : 'Choisir une photo';
+}
+async function shrinkImage(file){
+  const url = URL.createObjectURL(file);
+  try{
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    const side = Math.min(img.naturalWidth, img.naturalHeight), out = Math.min(512, side);
+    const c = document.createElement('canvas'); c.width = out; c.height = out;
+    c.getContext('2d').drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, out, out);
+    return await new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('encode')), 'image/jpeg', 0.86));
+  } finally { URL.revokeObjectURL(url); }
+}
+async function pickPhoto(file){
+  const msg = $('#phMsg');
+  if(!/^image\/(jpeg|png|webp)$/.test(file.type)){ msg.textContent = 'Choisissez une image JPG, PNG ou WebP.'; return; }
+  let blob; try{ blob = await shrinkImage(file); }catch(err){ msg.textContent = "Cette image n'a pas pu être lue. Essayez une autre photo."; return; }
+  if(S.photoDraft && S.photoDraft.url) URL.revokeObjectURL(S.photoDraft.url);
+  S.photoDraft = { blob, url: URL.createObjectURL(blob) }; S.insTouched = true;
+  updatePhotoField();
+  $('#phMsg').textContent = 'Photo prête. Elle sera publiée quand vous enregistrerez votre profil.';
+}
+async function saveProfile(f){
+  const btn = f.querySelector('button[type="submit"]');
+  const gpsRaw = $('#iGps').value.trim(); let gps = null;
+  if(gpsRaw){
+    const g = gpsRaw.replace(/;/g, ',').split(',').map(x => parseFloat(x.trim()));
+    if(g.length!==2 || g.some(isNaN) || Math.abs(g[0])>90 || Math.abs(g[1])>180){ toast('Point GPS invalide : écrivez la latitude puis la longitude, par exemple 0.4162, 9.4673.'); $('#iGps').focus(); return; }
+    gps = {lat:g[0], lng:g[1]};
+  }
+  let pwd = null;
+  if(!ST.uid){ pwd = checkPwd(); if(!pwd) return; }
+  btn.disabled = true;
+  try{
+    if(!ST.uid){
+      await api('POST', '/api/auth/register', { email: $('#iMail').value.trim(), password: pwd });
+      await load();
+    }
+    let photo = (S.me && S.me.photo) || null;
+    if(S.photoDraft === null) photo = null;
+    else if(S.photoDraft && S.photoDraft.blob){ photo = (await api('POST', '/api/photos', S.photoDraft.blob, true)).id; }
+    const vis = $('#iVis').checked;
+    await api('PUT', '/api/profile', {
+      nom:$('#iNom').value, metier:$('#iMetier').value, skills:$('#iSkills').value.split(','), province:$('#iProv').value, ville:$('#iVille').value,
+      pays:$('#iPays').value, dispo:[...f.querySelectorAll('input[name="dispo"]:checked')].map(i => i.value), visible:vis, partage:$('#iShare').checked,
+      email:$('#iCMail').value.trim(), tel:$('#iTel').value, quartier:$('#iQuartier').value, gps, photo
+    });
+    S.photoDraft = undefined; S.insTouched = false;
+    S.mprov = $('#iProv').value; S.mq = ''; S.mdispo = '';
+    await load();
+    toast(vis ? 'Profil enregistré. Vous apparaissez sur la carte.' : 'Profil enregistré (non visible sur la carte).');
+    const next = S.afterLogin; S.afterLogin = null;
+    location.hash = next && next !== '#inscription' && next !== '#connexion' ? next : '#competences';
+  }catch(e){
+    toast(errMsg(e)); btn.disabled = false;
+    // Compte créé mais profil refusé : on retire la partie « compte » du formulaire sans perdre la saisie
+    if(ST.uid && $('#iMail')){ const fs = $('#iMail').closest('fieldset'); if(fs) fs.remove(); btn.textContent = 'Créer mon profil'; }
+  }
+}
+async function removeProfile(){
+  if(!confirmInline('delme')) return;
+  try{ await api('DELETE', '/api/profile'); S.photoDraft = undefined; S.insTouched = false; await load(); route(); toast('Votre profil a été retiré. Votre compte reste actif.'); }
+  catch(e){ toast(errMsg(e)); }
+}
+/* Confirmation sans boîte de dialogue : un deuxième clic dans les 4 secondes confirme */
+const pendingConfirm = {};
+function confirmInline(k, msg){
+  if(pendingConfirm[k] && Date.now() - pendingConfirm[k] < 4000){ delete pendingConfirm[k]; return true; }
+  pendingConfirm[k] = Date.now(); toast(msg || 'Cliquez une seconde fois pour confirmer.'); return false;
+}
+
+/* ---------- Événements ---------- */
+function vEvenements(){
+  const live = EVENTS[0];
+  return `<div class="wrap">
+    <div class="page-head"><p class="eyebrow yellow">Événements virtuels</p><h1>Débattre, contribuer, produire ensemble</h1><p class="lead muted">Conférences, ateliers et consultations en ligne. Les contributions des participants sont synthétisées dans un rapport public.</p></div>
+    <div class="split">
+      <div class="main">
+        <div class="chips" style="align-items:center"><span class="live"><i></i>EN DIRECT</span><span class="chip" style="font-weight:600">${esc(live.type)}</span><span class="small muted">${esc(live.j)} ${esc(live.m)} · ${esc(live.h)} (heure de Libreville)</span></div>
+        <h2 style="font-size:clamp(26px,3.6vw,36px);margin-top:14px">${esc(live.titre)}</h2>
+        <div class="video" style="margin-top:20px"><span style="display:flex;flex-direction:column;align-items:center;gap:10px"><span style="width:64px;height:64px;border-radius:99px;background:var(--yellow);color:var(--on-yellow);display:flex;align-items:center;justify-content:center">${ico('play',26)}</span>Flux vidéo de la conférence</span><div class="ov"><span>Intervenante : Aïcha Mboumba</span><span>Participants en ligne</span></div></div>
+        <form id="fContrib" class="panel" style="padding:18px;margin-top:22px">
+          <label for="cTxt" style="font-weight:600">Votre contribution</label>
+          <textarea id="cTxt" rows="3" required maxlength="1000" placeholder="Une idée, une expérience ou une donnée utile au rapport collectif" style="display:block;width:100%;margin-top:8px;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);resize:vertical"></textarea>
+          <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-top:12px">
+            <div class="chips">${CONTRIB_TYPES.map((t,i) => `<label class="opt" style="padding:8px 12px;border-radius:99px"><input type="radio" name="ctype" value="${esc(t)}" ${i===0?'checked':''}> ${esc(t)}</label>`).join('')}</div>
+            <button class="btn dark" type="submit">Publier</button>
+          </div>
+          ${ST.uid ? '' : '<p class="tiny muted" style="margin-top:8px"><a href="#connexion">Connectez-vous</a> pour publier une contribution ou soutenir celles des autres.</p>'}
+        </form>
+        <div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:24px"><h3 style="font-size:20px">Contributions</h3><span class="small muted num" id="cCount"></span></div>
+        <div id="clist" style="display:flex;flex-direction:column;gap:12px;margin-top:12px"></div>
+      </div>
+      <aside class="side">
+        <div class="panel" style="padding:22px;border-radius:20px;background:var(--surface);color:var(--fg);border:2px solid var(--yellow)">
+          <p style="color:var(--yellow-ink);font-weight:700;font-size:14px;text-transform:uppercase;letter-spacing:.06em">Rapport collectif</p>
+          <p style="font-family:var(--f-display);font-size:21px;font-weight:700;line-height:1.2;margin-top:6px">Vos contributions deviennent un rapport public.</p>
+          <ol style="list-style:none;padding:0;margin:16px 0 0;display:flex;flex-direction:column;gap:8px;font-size:14px">
+            <li style="display:flex;justify-content:space-between"><span>1. Collecte des contributions</span><span style="color:var(--yellow-ink);font-weight:700">En cours</span></li>
+            <li style="display:flex;justify-content:space-between;color:var(--ink-band-muted)"><span>2. Synthèse thématique</span><span>À venir</span></li>
+            <li style="display:flex;justify-content:space-between;color:var(--ink-band-muted)"><span>3. Relecture par les participants</span><span>À venir</span></li>
+            <li style="display:flex;justify-content:space-between;color:var(--ink-band-muted)"><span>4. Publication en médiathèque</span><span>À venir</span></li>
+          </ol>
+        </div>
+        <div class="panel" style="padding:22px;border-radius:20px">
+          <p style="font-family:var(--f-display);font-weight:700;font-size:18px">Programme</p>
+          <ol style="list-style:none;padding:0;margin:14px 0 0;display:flex;flex-direction:column;gap:12px;font-size:15px">${PROGRAMME.map(([h,t]) => `<li style="display:flex;gap:12px"><span class="num muted" style="flex:0 0 48px">${esc(h)}</span><span>${esc(t)}</span></li>`).join('')}</ol>
+        </div>
+        <div class="panel" style="padding:22px;border-radius:20px">
+          <p style="font-family:var(--f-display);font-weight:700;font-size:18px">Organiser un événement</p>
+          <p class="small muted" style="margin-top:6px">Associations, partenaires et membres peuvent proposer une conférence ou un atelier.</p>
+          <a class="btn ghost" style="margin-top:12px" href="#apropos">Contacter l'équipe</a>
+        </div>
+      </aside>
+    </div>
+    <section style="padding-bottom:88px"><h2 style="font-size:28px;margin-bottom:20px">Prochains événements</h2><div class="grid g2">${EVENTS.slice(1).map(evCard).join('')}</div></section>
+  </div>`;
+}
+function renderContribs(){
+  if(!$('#clist')) return;
+  const list = S.contribs.filter(c => c.ev === EVENTS[0].id).sort((a,b) => b.votes - a.votes || String(b.at).localeCompare(String(a.at)));
+  const tone = {Idée:'green',Témoignage:'yellow',Donnée:'blue',Recommandation:'green'};
+  $('#cCount').textContent = list.length + ' contribution' + (list.length>1?'s':'');
+  $('#clist').innerHTML = list.length ? list.map(c => `<article class="panel contrib">
+    <div class="vote"><button data-act="vote" data-v="${esc(c.id)}" aria-pressed="${c.voted}" aria-label="Soutenir cette contribution">${ico('up',18,2)}</button><span class="num" style="font-weight:700">${c.votes}</span></div>
+    <div style="min-width:0;flex:1"><p class="tiny muted"><strong style="color:var(--fg)">${esc(authorName(c.uid))}</strong>${authorVille(c.uid) ? ' · '+esc(authorVille(c.uid)) : ''} · <span class="chip ${tone[c.type]||'green'}" style="font-size:12px;padding:2px 8px">${esc(c.type)}</span> · ${esc(when(c.at))}${c.masque ? ' · <span class="chip red" style="font-size:12px;padding:2px 8px">Masquée</span>' : ''}</p><p style="margin-top:8px;overflow-wrap:anywhere;white-space:pre-line">${esc(c.txt)}</p>${(c.uid===ST.uid || ST.admin) ? `<button class="del" data-act="delc" data-v="${esc(c.id)}">Retirer</button>` : ''}</div>
+  </article>`).join('') : `<div class="empty"><strong>${ST.status==='loading' ? 'Chargement des contributions…' : "Aucune contribution pour l'instant."}</strong><p class="muted" style="margin-top:6px">Partagez une idée, un témoignage ou une donnée : elle nourrira le rapport collectif.</p></div>`;
+}
+
+/* ---------- Médiathèque ---------- */
+function vMediatheque(){
+  const tabs = ['Tout','Vidéos','Podcasts','Articles','Documents','Données','Actualités'];
+  return `<div class="wrap">
+    <div class="page-head"><p class="eyebrow">Médiathèque &amp; données</p><h1>Savoirs partagés</h1><p class="lead muted">Vidéos, podcasts, documents de référence, données ouvertes et liens d'actualité, proposés par la communauté et vérifiés par la modération.</p></div>
+    <div class="tabs" role="group" aria-label="Type de contenu" style="margin-top:20px">${tabs.map(t => `<button class="tab" data-act="mtab" data-v="${t}" aria-pressed="${S.mtab===t}">${t}</button>`).join('')}</div>
+    <div class="split"><div class="main" id="mediaMain" style="display:flex;flex-direction:column;gap:40px"></div>
+      <aside class="side">
+        <div class="panel" style="padding:22px;border-radius:20px">
+          <div style="display:flex;justify-content:space-between;align-items:baseline"><p style="font-family:var(--f-display);font-weight:700;font-size:19px">Fil d'actualité</p><span class="tiny muted">Liens partagés</span></div>
+          <div id="newsList" style="margin-top:8px"></div>
+        </div>
+        <form id="fNews" class="panel" style="padding:22px;border-radius:20px;display:flex;flex-direction:column;gap:12px">
+          <p style="font-family:var(--f-display);font-weight:700;font-size:19px">Partager un lien d'actualité</p>
+          <label class="field">Titre<input id="nTitre" required maxlength="200" placeholder="Titre de l'article"></label>
+          <label class="field">Adresse du lien<input id="nUrl" type="url" required maxlength="500" placeholder="https://"></label>
+          <label class="field">Thème<select id="nCat">${NEWS_CATS.map(c => `<option>${esc(c)}</option>`).join('')}</select></label>
+          <button class="btn yellow" type="submit">Partager</button>
+        </form>
+      </aside>
+    </div>
+  </div>`;
+}
+function renderMedia(){
+  if(!$('#mediaMain')) return;
+  const t = S.mtab, show = k => t==='Tout' || t===k;
+  const tmap = {'Vidéos':'Vidéo','Podcasts':'Podcast','Articles':'Article'};
+  const items = MEDIA.filter(m => t==='Tout' || tmap[t]===m.type);
+  let h = '';
+  if(items.length && (t==='Tout' || tmap[t])) h += `<section><h2 style="font-size:24px;margin-bottom:14px">${t==='Tout'?'À voir, à écouter, à lire':t}</h2><div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(230px,1fr))">${items.map(m => `
+    <article class="panel media"><div class="thumb" style="background:var(--${m.tint});color:var(--${m.ink})">${ico(m.type==='Vidéo'?'play':m.type==='Podcast'?'mic':'doc',22)} ${esc(m.type)}</div>
+    <div class="mb"><p style="font-weight:600">${esc(m.titre)}</p><p class="tiny muted">${esc(m.meta)}</p>${m.url ? `<a class="link" href="${esc(m.url)}" target="_blank" rel="noopener noreferrer" style="margin-top:auto">${m.type==='Article'?'Lire':m.type==='Podcast'?'Écouter':'Regarder'} →</a>` : '<span class="tiny muted" style="margin-top:auto">Bientôt en ligne</span>'}</div></article>`).join('')}</div></section>`;
+  if(show('Documents')) h += `<section><h2 style="font-size:24px;margin-bottom:14px">Documents de référence</h2><div class="panel tbl"><table><thead><tr><th>Titre</th><th>Format</th><th>Publié par</th><th><span class="sr">Action</span></th></tr></thead><tbody>${DOCS.map(d => `<tr><td style="font-weight:600">${esc(d.titre)}</td><td><span class="fmt">${esc(d.fmt)}</span></td><td class="muted">${esc(d.par)}</td><td>${d.url ? `<a class="link" href="${esc(d.url)}" download>Télécharger</a>` : '<span class="tiny muted">Bientôt</span>'}</td></tr>`).join('')}</tbody></table></div></section>`;
+  if(show('Données')) h += `<section><h2 style="font-size:24px;margin-bottom:14px">Données ouvertes</h2><div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(240px,1fr))">${DATA.map(d => `<article class="panel" style="padding:18px;display:flex;flex-direction:column;gap:8px"><div class="chips"><span class="fmt">${esc(d.fmt)}</span><span class="chip" style="font-size:12px">Licence ouverte</span></div><p style="font-weight:700">${esc(d.titre)}</p><p class="small muted">${esc(d.src)}</p><div style="display:flex;gap:14px;margin-top:auto">${d.url ? `<a class="link" style="color:var(--blue)" href="${esc(d.url)}" download>Télécharger</a>` : '<span class="tiny muted">Bientôt disponible</span>'}</div></article>`).join('')}</div></section>`;
+  if(t==='Actualités') h += `<section><h2 style="font-size:24px;margin-bottom:6px">Actualités</h2><p class="muted">Le fil d'actualité partagé par les membres se trouve dans la colonne de droite. Ajoutez un lien avec le formulaire.</p></section>`;
+  $('#mediaMain').innerHTML = h;
+  $('#newsList').innerHTML = S.news.length ? S.news.map((n,i) => `<div style="padding:14px 0;${i<S.news.length-1?'border-bottom:1px solid var(--line)':''}"><p class="tiny" style="font-weight:700;color:var(--green);text-transform:uppercase;letter-spacing:.06em">${esc(n.cat)}${n.masque ? ' · <span style="color:#8C1D18">masqué</span>' : ''}</p>${/^https?:\/\//i.test(n.url||'')?`<a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer nofollow ugc" style="font-weight:600;display:block;margin-top:2px;overflow-wrap:anywhere">${esc(n.titre)}</a>`:`<p style="font-weight:600;margin-top:2px">${esc(n.titre)}</p>`}<p class="tiny muted" style="margin-top:2px">${esc(hostOf(n.url))} · ${esc(when(n.at))} · partagé par ${esc(authorName(n.uid))}</p>${(n.uid===ST.uid || ST.admin) ? `<button class="del" data-act="dell" data-v="${esc(n.id)}">Retirer</button>` : ''}</div>`).join('')
+    : `<p class="small muted" style="padding-block:12px">${ST.status==='loading' ? 'Chargement…' : "Aucun lien partagé pour l'instant. Ajoutez le premier avec le formulaire ci-dessous."}</p>`;
+}
+
+/* ---------- Activités ---------- */
+const ATYPES = {inscription:'Inscription', contribution:'Contribution', lien:'Lien partagé', accompagnement:"Proposition d'aide"};
+const ATABS = [['tout','Tout'],['inscription','Inscriptions'],['contribution','Contributions'],['lien','Liens'],['accompagnement',"Propositions d'aide"]];
+function activityItems(){
+  const items = [];
+  MEMBERS.filter(m => m.visible).forEach(m => items.push({type:'inscription', uid:m.uid, at:m.joined || m.at, html:`a rejoint la communauté${m.metier ? ' · ' + esc(m.metier) : ''}${m.ville ? ' à ' + esc(m.ville) : ''}`}));
+  S.contribs.forEach(c => { const ev = EVENTS.find(e => e.id === c.ev); items.push({type:'contribution', uid:c.uid, at:c.at, html:`a contribué à <a href="#evenements">${esc(ev ? ev.titre.split(':')[0] : 'un événement')}</a> · ${esc(c.type)}`, quote:c.txt}); });
+  S.news.forEach(n => items.push({type:'lien', uid:n.uid, at:n.at, html:`a partagé un lien : ${/^https?:\/\//i.test(n.url || '') ? `<a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer nofollow ugc">${esc(n.titre)}</a>` : esc(n.titre)}`}));
+  ENG.forEach(e => { const p = PROJECTS.find(x => x.id === e.projet); if(!p) return;
+    items.push({type:'accompagnement', uid:e.uid, at:e.at, html:`propose d'accompagner <a href="#projet-${esc(p.id)}">${esc(p.titre)}</a> · ${esc(e.besoin)}${e.format ? ' · ' + esc(e.format) : ''}`, quote: ST.admin ? (PROPS[e.id] || '') : '', priv: ST.admin}); });
+  return items.filter(i => i.at).sort((a,b) => String(b.at).localeCompare(String(a.at)));
+}
+function vActivites(){
+  return `<div class="wrap">
+    <div class="page-head"><p class="eyebrow">Activités</p><h1>Ce que fait la communauté</h1><p class="lead muted">Inscriptions, contributions aux événements, liens partagés et propositions d'aide aux projets.</p></div>
+    <div id="aStats" class="grid" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr));margin-top:24px"></div>
+    <div class="split">
+      <div class="main">
+        <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;justify-content:space-between">
+          <div class="tabs" role="group" aria-label="Type d'activité">${ATABS.map(([k,l]) => `<button class="tab" data-act="atype" data-v="${k}" aria-pressed="${S.atype===k}">${l}</button>`).join('')}</div>
+          <label class="field" style="min-width:200px">Membre<select id="aPerson"></select></label>
+        </div>
+        <div id="aFeed" style="display:flex;flex-direction:column;gap:10px;margin-top:18px"></div>
+      </div>
+      <aside class="side">
+        <div class="panel" id="aMine" style="padding:22px;border-radius:20px"></div>
+        <div class="panel" style="padding:22px;border-radius:20px"><p style="font-family:var(--f-display);font-weight:700;font-size:18px">Membres les plus actifs</p><div id="aTop" style="display:flex;flex-direction:column;gap:12px;margin-top:14px"></div></div>
+      </aside>
+    </div>
+  </div>`;
+}
+function renderActivites(){
+  if(!$('#aFeed')) return;
+  const all = activityItems();
+  const stat = (n,l,h) => `<a class="panel" href="${h}" style="padding:18px;text-decoration:none"><b class="num" style="display:block;font-family:var(--f-display);font-size:32px">${n}</b><span class="small muted">${l}</span></a>`;
+  $('#aStats').innerHTML = stat(MEMBERS.filter(m => m.visible).length,'membres visibles sur la carte','#competences') + stat(S.contribs.length,'contributions aux événements','#evenements') + stat(S.news.length,'liens partagés','#mediatheque') + stat(ENG.length,"propositions d'aide aux projets",'#projets');
+  const people = [...new Set(all.map(i => i.uid))];
+  const sel = $('#aPerson');
+  sel.innerHTML = `<option value="">Tous les membres</option>${ST.uid ? `<option value="${esc(ST.uid)}">Mon activité</option>` : ''}${people.filter(u => u !== ST.uid).map(u => `<option value="${esc(u)}">${esc(authorName(u))}</option>`).sort().join('')}`;
+  sel.value = people.includes(S.aperson) || S.aperson === ST.uid ? S.aperson : '';
+  const list = all.filter(i => (S.atype === 'tout' || i.type === S.atype) && (!sel.value || i.uid === sel.value));
+  const shown = list.slice(0, S.alimit);
+  $('#aFeed').innerHTML = shown.length ? shown.map(i => { const m = MEMBERS.find(x => x.uid === i.uid);
+    return `<article class="panel" style="padding:16px 18px;display:flex;gap:14px;align-items:flex-start">${avatar(authorName(i.uid), hashIdx(i.uid), m && m.photo)}
+      <div style="min-width:0;flex:1"><p style="overflow-wrap:anywhere"><strong>${esc(authorName(i.uid))}</strong>${i.uid === ST.uid ? ' <span class="chip yellow" style="font-size:12px;padding:1px 8px">Vous</span>' : ''} ${i.html}</p>
+      ${i.quote ? `<p class="small muted" style="margin-top:6px;white-space:pre-line;overflow-wrap:anywhere;border-left:3px solid var(--line);padding-left:10px">${esc(i.quote.length > 280 ? i.quote.slice(0,280) + '…' : i.quote)}${i.priv ? '<span class="tiny" style="display:block;margin-top:4px">Message visible par les administrateurs uniquement</span>' : ''}</p>` : ''}
+      <p class="tiny muted" style="margin-top:6px">${ATYPES[i.type]} · ${esc(when(i.at))}</p></div></article>`; }).join('') +
+      (list.length > shown.length ? `<button class="btn ghost" data-act="amore" style="align-self:center">Afficher plus d'activités</button>` : '')
+    : `<div class="empty"><strong>${ST.status === 'loading' ? 'Chargement des activités…' : "Aucune activité pour l'instant."}</strong><p class="muted" style="margin-top:6px">Les inscriptions, contributions, liens partagés et propositions d'aide des membres apparaîtront ici.</p><a class="btn primary" style="margin-top:14px" href="#inscription">Créer mon profil</a></div>`;
+  const count = {}; all.filter(i => i.type !== 'inscription').forEach(i => count[i.uid] = (count[i.uid] || 0) + 1);
+  const top = Object.entries(count).sort((a,b) => b[1] - a[1]).slice(0,5);
+  $('#aTop').innerHTML = top.length ? top.map(([u,n]) => { const m = MEMBERS.find(x => x.uid === u);
+    return `<button class="opt" data-act="aperson" data-v="${esc(u)}" style="justify-content:flex-start;text-align:left;width:100%;padding:8px 10px">${avatar(authorName(u), hashIdx(u), m && m.photo)}<span style="min-width:0;flex:1"><strong style="display:block;font-size:15px">${esc(authorName(u))}</strong><span class="tiny muted">${n} activité${n > 1 ? 's' : ''}</span></span></button>`; }).join('')
+    : `<p class="small muted">Le classement apparaîtra avec les premières contributions.</p>`;
+  if(!ST.uid){ $('#aMine').innerHTML = `<p style="font-family:var(--f-display);font-weight:700;font-size:18px">Mon activité</p><p class="small muted" style="margin-top:6px"><a href="#connexion">Connectez-vous</a> pour suivre votre activité.</p>`; return; }
+  const mine = all.filter(i => i.uid === ST.uid), c = t => mine.filter(i => i.type === t).length;
+  $('#aMine').innerHTML = `<p style="font-family:var(--f-display);font-weight:700;font-size:18px">Mon activité</p>
+    ${S.me ? `<div style="display:flex;gap:12px;align-items:center;margin-top:12px">${avatar(S.me.nom, 0, S.me.photo, 'lg')}<div><p style="font-weight:600">${esc(S.me.nom)}</p><p class="tiny muted">Membre depuis ${esc(when(S.me.joined))}</p></div></div>` : `<p class="small muted" style="margin-top:6px">Vous n'avez pas encore de profil.</p>`}
+    <div class="grid num" style="grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:14px">
+      <div><b style="font-size:22px">${c('contribution')}</b><p class="tiny muted">contributions</p></div>
+      <div><b style="font-size:22px">${S.myVotes.length}</b><p class="tiny muted">soutiens donnés</p></div>
+      <div><b style="font-size:22px">${c('lien')}</b><p class="tiny muted">liens partagés</p></div>
+      <div><b style="font-size:22px">${c('accompagnement')}</b><p class="tiny muted">propositions d'aide</p></div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">${S.me ? `<button class="btn ghost" data-act="aperson" data-v="${esc(ST.uid)}">Voir mon fil</button><a class="btn ghost" href="#inscription">Mon profil</a>` : `<a class="btn primary" href="#inscription">Créer mon profil</a>`}</div>`;
+}
+
+/* ---------- Administration ---------- */
+const STATUTS = {approuve:['Approuvé','green'], refuse:['Refusé','red'], complements:['Compléments demandés','yellow'], verifie:['Vérifié','green'], masque:['Masqué','red'], accepte:['Acceptée','green'], decline:['Déclinée','red'], annule:['Décision annulée',''], virement_recu:['Virement reçu','green']};
+const ACTION_LABEL = {approuve:'a approuvé', refuse:'a refusé', complements:'a demandé des compléments pour', verifie:'a vérifié', masque:'a masqué', accepte:'a accepté', decline:'a décliné', annule:'a annulé la décision sur', virement_recu:'a confirmé'};
+const METHOD_LABEL = {mm:'Mobile Money', cb:'Carte bancaire', paypal:'PayPal', vir:'Virement'};
+const DON_STATUT = {paye:['Payé','green'], en_attente:['En attente','yellow'], echec:['Échec','red'], demo:['Démo','']};
+const modOf = k => MOD[k] || null;
+function statutChip(k, pending){ const d = STATUTS[modStatus(k)]; return d ? `<span class="chip ${d[1]}" style="font-weight:600">${d[0]}</span>` : `<span class="chip" style="font-weight:600;background:var(--blue-soft);color:var(--blue-ink)">${pending || 'À traiter'}</span>`; }
+function adminQueues(){
+  const desc = (a,b) => String(b.at).localeCompare(String(a.at));
+  const subs = SUBS.map(s => ({...s, key:'projet:' + s.id}));
+  const aides = ENG.map(e => ({...e, key:'eng:' + e.id}));
+  const profils = PROFILS.map(m => ({...m, key:'membre:' + m.uid}));
+  const contenus = [...S.contribs.map(c => ({kind:'contrib', ...c, key:'contrib:' + c.id})), ...S.news.map(l => ({kind:'lien', ...l, key:'lien:' + l.id}))];
+  [subs, aides, profils, contenus].forEach(l => l.sort(desc));
+  const todo = (l, done) => l.filter(x => !done.includes(modStatus(x.key)));
+  return {subs, aides, profils, contenus, todo:{projets:todo(subs, ['approuve','refuse','complements']), aides:todo(aides, ['accepte','decline']), profils:todo(profils, ['verifie','masque']), contenus:todo(contenus, ['approuve','masque'])}};
+}
+function vAdmin(){
+  if(!ST.admin) return `<div class="wrap page-head" style="padding-bottom:88px"><p class="eyebrow">Administration</p><h1>Accès réservé</h1><p class="lead muted">${ST.status === 'loading' ? 'Vérification de vos droits…' : "Cet espace est réservé aux administrateurs de la plateforme."}</p><a class="btn primary" style="margin-top:20px" href="${ST.uid ? '#accueil' : '#connexion'}">${ST.uid ? "Retour à l'accueil" : 'Se connecter'}</a></div>`;
+  return `<div class="wrap" style="padding-bottom:88px">
+    <div class="page-head"><p class="eyebrow">Administration</p><h1>Validations et approbations</h1><p class="lead muted">Vérifiez les projets proposés, les propositions d'aide, les profils et les contenus publiés par les membres, et suivez les dons. Chaque décision est enregistrée dans le journal et s'applique aussitôt sur le site.</p></div>
+    <div class="tabs" role="group" aria-label="Rubriques d'administration" id="adTabs" style="margin-top:20px"></div>
+    <div id="adBody" style="margin-top:24px"></div>
+  </div>`;
+}
+function decisionLine(k){ const m = modOf(k); return m ? `<p class="tiny muted">Décision : <strong style="color:var(--fg)">${esc((STATUTS[m.statut] || [m.statut])[0])}</strong> par ${esc(authorName(m.par))} · ${esc(when(m.at))}${m.note ? ` · « ${esc(m.note)} »` : ''}</p>` : ''; }
+function adActions(k, btns){
+  return `<div style="display:flex;flex-direction:column;gap:8px;margin-top:6px;border-top:1px solid var(--line);padding-top:12px">
+    <label class="field">Note <span class="hint">facultative ; visible par le porteur pour un projet</span><textarea id="note-${esc(k)}" rows="2" maxlength="600">${esc((modOf(k) || {}).note || '')}</textarea></label>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">${btns.map(([st, label, cls]) => `<button class="btn ${cls}" data-act="mod" data-k="${esc(k)}" data-v="${st}" ${modStatus(k) === st ? 'aria-pressed="true" disabled' : ''}>${label}</button>`).join('')}${modOf(k) ? `<button class="btn ghost" data-act="modundo" data-k="${esc(k)}">Annuler la décision</button>` : ''}</div>
+  </div>`;
+}
+function adFilterBar(n, total){ return `<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:16px"><div class="tabs" role="group" aria-label="Filtre"><button class="tab" data-act="adfilter" data-v="todo" aria-pressed="${S.adfilter === 'todo'}">À traiter (${n})</button><button class="tab" data-act="adfilter" data-v="all" aria-pressed="${S.adfilter === 'all'}">Tout (${total})</button></div></div>`; }
+const adEmpty = (t, d) => `<div class="empty"><strong>${t}</strong><p class="muted" style="margin-top:6px">${d}</p></div>`;
+const gpsLink = g => g && isFinite(g.lat) ? `<a href="https://www.openstreetmap.org/?mlat=${+g.lat}&mlon=${+g.lng}#map=15/${+g.lat}/${+g.lng}" target="_blank" rel="noopener noreferrer">${+g.lat}, ${+g.lng}</a>` : '—';
+function renderAdmin(){
+  if(current !== 'admin') return;
+  if(!$('#adBody')){ $('#app').innerHTML = vAdmin(); if(!$('#adBody')) return; }
+  const notes = {}; document.querySelectorAll('#adBody textarea[id^="note-"]').forEach(t => notes[t.id] = t.value);
+  const Q = adminQueues(), T = Q.todo;
+  const pendingDons = (ADSTATS && ADSTATS.donsListe || []).filter(d => d.status === 'en_attente' && d.method === 'vir').length;
+  const tabs = [['bord','Tableau de bord',0],['projets','Projets soumis',T.projets.length],['aides',"Propositions d'aide",T.aides.length],['profils','Profils',T.profils.length],['contenus','Contenus',T.contenus.length],['dons','Dons',pendingDons],['journal','Journal',0]];
+  $('#adTabs').innerHTML = tabs.map(([k,l,n]) => `<button class="tab" data-act="adtab" data-v="${k}" aria-pressed="${S.adtab === k}">${l}${n ? ` <span class="num" style="display:inline-block;min-width:22px;padding:0 6px;border-radius:99px;background:var(--yellow);color:var(--on-yellow);font-size:12px;font-weight:700">${n}</span>` : ''}</button>`).join('');
+  const pick = (all, todo) => S.adfilter === 'todo' ? todo : all;
+  let h = '';
+  if(S.adtab === 'bord'){
+    const tile = (n, l, tab, hint) => `<button class="panel" data-act="adtab" data-v="${tab}" style="padding:20px;text-align:left;cursor:pointer;display:flex;flex-direction:column;gap:4px;${n ? 'border:2px solid var(--yellow)' : ''}"><b class="num" style="font-family:var(--f-display);font-size:34px">${n}</b><span style="font-weight:600">${l}</span><span class="tiny muted">${hint}</span></button>`;
+    const d = (ADSTATS && ADSTATS.dons) || {payes:0,total:0,demo:0,attente:0}, pay = (ADSTATS && ADSTATS.payments) || {};
+    h = `<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(210px,1fr))">
+      ${tile(T.projets.length,'projets à valider','projets','à approuver, compléter ou refuser')}
+      ${tile(T.aides.length,"propositions d'aide",'aides','à accepter ou décliner')}
+      ${tile(T.profils.length,'profils à vérifier','profils','vérifier ou masquer de la carte')}
+      ${tile(T.contenus.length,'contenus à relire','contenus','contributions et liens publiés')}
+    </div>
+    <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr));margin-top:20px">
+      <div class="panel" style="padding:22px"><p style="font-family:var(--f-display);font-weight:700;font-size:18px">État de la plateforme</p>
+        <dl class="kv" style="margin-top:12px"><dt>Comptes créés</dt><dd class="num">${(ADSTATS && ADSTATS.comptes) || 0}</dd><dt>Profils</dt><dd class="num">${PROFILS.length} dont ${PROFILS.filter(p => p.visible).length} sur la carte</dd><dt>Profils vérifiés</dt><dd class="num">${Q.profils.filter(p => modStatus(p.key) === 'verifie').length}</dd><dt>Projets publiés</dt><dd class="num">${PROJECTS.length} dont ${PROJECTS.filter(p => p.dyn).length} proposés par des membres</dd><dt>Dons reçus</dt><dd class="num">${d.payes} · ${fcfa(d.total)}</dd><dt>Dons en attente</dt><dd class="num">${d.attente}</dd><dt>Essais en mode démo</dt><dd class="num">${d.demo}</dd></dl></div>
+      <div class="panel" style="padding:22px"><p style="font-family:var(--f-display);font-weight:700;font-size:18px">Moyens de paiement</p>
+        <dl class="kv" style="margin-top:12px">${Object.entries(METHOD_LABEL).map(([k,l]) => `<dt>${l}</dt><dd>${pay[k] ? '<span class="chip green" style="font-weight:600">Actif</span>' : '<span class="chip yellow" style="font-weight:600">Mode démo</span>'}</dd>`).join('')}</dl>
+        <p class="tiny muted" style="margin-top:12px">Un moyen de paiement passe en « Actif » dès que les identifiants du prestataire sont ajoutés dans les réglages de l'hébergeur (voir le guide de mise en ligne).</p></div>
+      <div class="panel" style="padding:22px"><p style="font-family:var(--f-display);font-weight:700;font-size:18px">Dernières décisions</p>
+        <div style="display:flex;flex-direction:column;gap:10px;margin-top:12px">${JOURNAL.length ? JOURNAL.slice(0,6).map(m => `<p class="small"><strong>${esc(authorName(m.admin_id))}</strong> ${ACTION_LABEL[m.statut] || 'a traité'} ${describeKey(m.key)} <span class="tiny muted">· ${esc(when(m.at))}</span></p>`).join('') : "<p class=\"small muted\">Aucune décision pour l'instant.</p>"}</div>
+        <button class="link" data-act="adtab" data-v="journal" style="background:none;border:none;cursor:pointer;padding-left:0;margin-top:8px">Voir tout le journal →</button></div>
+    </div>`;
+  }
+  if(S.adtab === 'projets'){
+    const list = pick(Q.subs, T.projets);
+    h = adFilterBar(T.projets.length, Q.subs.length) + (list.length ? `<div style="display:flex;flex-direction:column;gap:14px">${list.map(s => { const c = CONTACTS[s.uid] || {};
+      return `<article class="panel adcard"><div style="display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:flex-start"><div style="min-width:0"><p class="eyebrow">${esc(s.cat)} · ${esc(s.prov)}</p><h3 style="font-size:21px;margin-top:4px">${esc(s.titre)}</h3></div>${statutChip(s.key)}</div>
+        <dl class="kv"><dt>Porteur</dt><dd>${esc(authorName(s.uid))}${c.email ? ` · <span style="user-select:all">${esc(c.email)}</span>` : ''}${c.tel ? ` · ${esc(c.tel)}` : ''}</dd><dt>Montant recherché</dt><dd class="num">${s.montant ? fcfa(s.montant) : 'non précisé'}</dd><dt>Compétences recherchées</dt><dd>${(s.skills || []).length ? s.skills.map(x => `<span class="chip blue">${esc(x)}</span>`).join(' ') : '—'}</dd><dt>Envoyé</dt><dd>${esc(when(s.at))}</dd></dl>
+        <p style="white-space:pre-line;overflow-wrap:anywhere;background:var(--surface-2);border-radius:10px;padding:12px">${esc(s.desc)}</p>
+        ${decisionLine(s.key)}
+        ${adActions(s.key, [['approuve','Approuver et publier','primary'],['complements','Demander des compléments','ghost'],['refuse','Refuser','ghost']])}</article>`; }).join('')}</div>`
+      : adEmpty(S.adfilter === 'todo' ? 'Aucun projet en attente.' : 'Aucun projet soumis.', 'Les projets proposés par les membres depuis la page Projets apparaissent ici. Une fois approuvés, ils sont publiés dans la liste des projets.'));
+  }
+  if(S.adtab === 'aides'){
+    const list = pick(Q.aides, T.aides);
+    h = adFilterBar(T.aides.length, Q.aides.length) + (list.length ? `<div style="display:flex;flex-direction:column;gap:14px">${list.map(a => { const p = PROJECTS.find(x => x.id === a.projet), m = PROFILS.find(x => x.uid === a.uid), c = CONTACTS[a.uid] || {}, msg = PROPS[a.id];
+      return `<article class="panel adcard"><div style="display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center"><div style="display:flex;gap:12px;align-items:center;min-width:0">${avatar(authorName(a.uid), hashIdx(a.uid), m && m.photo, 'lg')}<div style="min-width:0"><p style="font-weight:700">${esc(authorName(a.uid))}</p><p class="small muted">propose d'accompagner ${p ? `<a href="#projet-${esc(p.id)}">${esc(p.titre)}</a>` : 'un projet retiré'}</p></div></div>${statutChip(a.key)}</div>
+        <dl class="kv"><dt>Besoin</dt><dd>${esc(a.besoin)}</dd><dt>Format</dt><dd>${esc(a.format || '—')}</dd><dt>Disponibilité</dt><dd>${esc(a.dispo || '—')}</dd><dt>Compétences</dt><dd>${m && m.skills.length ? m.skills.map(x => esc(x)).join(', ') : '—'}</dd><dt>Contact</dt><dd>${c.email ? `<span style="user-select:all">${esc(c.email)}</span>` : '—'}${c.tel ? ' · ' + esc(c.tel) : ''}</dd><dt>Reçue</dt><dd>${esc(when(a.at))}</dd></dl>
+        ${msg ? `<p style="white-space:pre-line;overflow-wrap:anywhere;background:var(--surface-2);border-radius:10px;padding:12px"><span class="tiny muted" style="display:block;margin-bottom:4px">Message au porteur</span>${esc(msg)}</p>` : ''}
+        ${decisionLine(a.key)}
+        ${adActions(a.key, [['accepte','Accepter la proposition','primary'],['decline','Décliner','ghost']])}</article>`; }).join('')}</div>`
+      : adEmpty(S.adfilter === 'todo' ? 'Aucune proposition en attente.' : "Aucune proposition d'aide.", "Les propositions faites depuis les fiches projet apparaissent ici. Une proposition déclinée disparaît de la fiche du projet et des activités."));
+  }
+  if(S.adtab === 'profils'){
+    const list = pick(Q.profils, T.profils);
+    h = adFilterBar(T.profils.length, Q.profils.length) + (list.length ? `<div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:14px">${list.map((m,i) => { const c = CONTACTS[m.uid] || {};
+      return `<article class="panel adcard"><div style="display:flex;gap:12px;align-items:center;justify-content:space-between"><div style="display:flex;gap:12px;align-items:center;min-width:0">${avatar(m.nom, i, m.photo, 'lg')}<div style="min-width:0"><p style="font-weight:700">${esc(m.nom)}</p><p class="small muted">${esc(m.metier)}${m.visible ? '' : ' · hors carte'}</p></div></div>${statutChip(m.key, 'À vérifier')}</div>
+        <dl class="kv"><dt>Lieu</dt><dd>${esc([c.quartier, m.ville, m.province, m.pays].filter(Boolean).join(', '))}</dd><dt>Compétences</dt><dd>${m.skills.map(x => esc(x)).join(', ') || '—'}</dd><dt>E-mail</dt><dd>${c.email ? `<span style="user-select:all">${esc(c.email)}</span>` : '—'}</dd><dt>Téléphone</dt><dd>${esc(c.tel || '—')}</dd><dt>Point GPS</dt><dd>${gpsLink(c.gps)}</dd><dt>Inscrit</dt><dd>${esc(when(m.joined))}</dd></dl>
+        ${decisionLine(m.key)}
+        ${adActions(m.key, [['verifie','Marquer comme vérifié','primary'],['masque','Masquer de la carte','ghost']])}</article>`; }).join('')}</div>`
+      : adEmpty(S.adfilter === 'todo' ? 'Aucun profil à vérifier.' : 'Aucun profil.', "Les profils des membres sont listés ici. Un profil vérifié porte un badge ; un profil masqué n'apparaît plus sur la carte ni dans les activités."));
+  }
+  if(S.adtab === 'contenus'){
+    const list = pick(Q.contenus, T.contenus);
+    h = adFilterBar(T.contenus.length, Q.contenus.length) + (list.length ? `<div style="display:flex;flex-direction:column;gap:14px">${list.map(x => { const m = PROFILS.find(y => y.uid === x.uid);
+      return `<article class="panel adcard"><div style="display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center"><div style="display:flex;gap:12px;align-items:center;min-width:0">${avatar(authorName(x.uid), hashIdx(x.uid), m && m.photo)}<div style="min-width:0"><p style="font-weight:700">${esc(authorName(x.uid))}</p><p class="tiny muted">${x.kind === 'contrib' ? `Contribution · ${esc(x.type)}` : `Lien partagé · ${esc(x.cat)}`} · ${esc(when(x.at))}</p></div></div>${statutChip(x.key, 'À relire')}</div>
+        ${x.kind === 'contrib' ? `<p style="white-space:pre-line;overflow-wrap:anywhere;background:var(--surface-2);border-radius:10px;padding:12px">${esc(x.txt)}</p>` : `<p style="overflow-wrap:anywhere;background:var(--surface-2);border-radius:10px;padding:12px"><strong>${esc(x.titre)}</strong><br>${/^https?:\/\//i.test(x.url || '') ? `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer nofollow">${esc(x.url)}</a>` : esc(x.url || '')}</p>`}
+        ${decisionLine(x.key)}
+        ${adActions(x.key, [['approuve','Valider','primary'],['masque','Masquer','ghost']])}</article>`; }).join('')}</div>`
+      : adEmpty(S.adfilter === 'todo' ? 'Aucun contenu à relire.' : 'Aucun contenu publié.', "Les contributions aux événements et les liens d'actualité sont publiés tout de suite, puis relus ici. Un contenu masqué disparaît du site pour les membres."));
+  }
+  if(S.adtab === 'dons'){
+    const list = (ADSTATS && ADSTATS.donsListe) || [];
+    h = list.length ? `<div class="panel tbl"><table><thead><tr><th>Date</th><th>Projet</th><th>Montant</th><th>Moyen</th><th>Donateur</th><th>Statut</th><th><span class="sr">Action</span></th></tr></thead><tbody>${list.map(d => { const p = PROJECTS.find(x => x.id === d.project_id), st = DON_STATUT[d.status] || [d.status,''];
+      return `<tr><td class="num" style="white-space:nowrap">${esc(new Date(d.created_at).toLocaleString('fr-FR', {day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit'}))}</td><td>${esc(p ? p.titre : d.project_id)}</td><td class="num" style="white-space:nowrap">${fcfa(d.amount)}</td><td>${esc(METHOD_LABEL[d.method] || d.method)}</td><td style="overflow-wrap:anywhere">${esc(d.nom || '')}${d.donor_email ? ` <span class="tiny muted">${esc(d.donor_email)}</span>` : ''}${d.donor_phone ? ` <span class="tiny muted">${esc(d.donor_phone)}</span>` : ''}${d.anonymous ? ' <span class="chip" style="font-size:12px">anonyme</span>' : ''}</td><td><span class="chip ${st[1]}" style="font-weight:600">${st[0]}</span></td><td>${d.status === 'en_attente' && d.method === 'vir' ? `<button class="btn ghost" data-act="donconfirm" data-v="${esc(d.id)}">Virement reçu</button>` : ''}</td></tr>`; }).join('')}</tbody></table></div><p class="tiny muted" style="margin-top:10px">Les essais faits en mode démo ne figurent pas dans cette liste. Un virement est compté dans la collecte quand vous confirmez sa réception.</p>`
+      : adEmpty('Aucun don pour l\'instant.', 'Les dons par Mobile Money, carte, PayPal ou virement apparaissent ici dès qu\'un moyen de paiement est activé.');
+  }
+  if(S.adtab === 'journal'){
+    h = JOURNAL.length ? `<div class="panel tbl"><table><thead><tr><th>Date</th><th>Administrateur</th><th>Décision</th><th>Élément</th><th>Note</th></tr></thead><tbody>${JOURNAL.map(m => { const d = STATUTS[m.statut] || [m.statut, ''];
+      return `<tr><td class="num" style="white-space:nowrap">${esc(new Date(m.at).toLocaleString('fr-FR', {day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit'}))}</td><td>${esc(authorName(m.admin_id))}</td><td><span class="chip ${d[1]}" style="font-weight:600">${d[0]}</span></td><td>${describeKey(m.key)}</td><td class="muted" style="overflow-wrap:anywhere">${esc(m.note || '—')}</td></tr>`; }).join('')}</tbody></table></div>`
+      : adEmpty('Le journal est vide.', 'Chaque approbation, refus, vérification ou masquage sera enregistré ici avec son auteur et sa date.');
+  }
+  $('#adBody').innerHTML = h;
+  Object.entries(notes).forEach(([id, v]) => { const t = document.getElementById(id); if(t && v) t.value = v; });
+}
+function describeKey(k){
+  const i = k.indexOf(':'), type = k.slice(0, i), id = k.slice(i + 1);
+  if(type === 'projet'){ const s = SUBS.find(x => x.id === id); return `le projet « ${esc(s ? s.titre : 'retiré')} »`; }
+  if(type === 'eng'){ const e = ENG.find(x => x.id === id), p = e && PROJECTS.find(x => x.id === e.projet); return `la proposition d'aide de ${esc(e ? authorName(e.uid) : 'un membre')}${p ? ` pour « ${esc(p.titre)} »` : ''}`; }
+  if(type === 'membre') return `le profil de ${esc(authorName(id))}`;
+  if(type === 'contrib'){ const c = S.contribs.find(x => x.id === id); return `une contribution${c ? ' de ' + esc(authorName(c.uid)) : ''}`; }
+  if(type === 'lien'){ const l = S.news.find(x => x.id === id); return `un lien${l ? ' partagé par ' + esc(authorName(l.uid)) : ''}`; }
+  if(type === 'don') return 'un virement';
+  return esc(k);
+}
+async function decide(k, statut){
+  const noteEl = document.getElementById('note-' + k), note = noteEl ? noteEl.value.trim() : '';
+  if((statut === 'complements' || statut === 'refuse') && !note){ toast(statut === 'refuse' ? 'Indiquez dans la note le motif du refus.' : 'Précisez dans la note les compléments attendus.'); if(noteEl) noteEl.focus(); return; }
+  try{
+    await api('POST', '/api/admin/moderation', { key:k, statut, note });
+    await load();
+    toast({approuve:k.startsWith('projet:') ? 'Projet approuvé et publié.' : 'Contenu validé.', refuse:'Projet refusé.', complements:'Demande de compléments enregistrée.', verifie:'Profil vérifié.', masque:'Élément masqué sur le site.', accepte:'Proposition acceptée.', decline:'Proposition déclinée.'}[statut] || 'Décision enregistrée.');
+  }catch(e){ toast(errMsg(e)); }
+}
+async function undoDecision(k){
+  try{ await api('DELETE', '/api/admin/moderation/' + encodeURIComponent(k)); await load(); toast("Décision annulée : l'élément revient dans la liste à traiter."); }
+  catch(e){ toast(errMsg(e)); }
+}
+
+/* ---------- À propos ---------- */
+function vApropos(){
+  return `<div class="wrap" style="max-width:900px;padding-bottom:88px">
+    <div class="page-head"><p class="eyebrow">À propos</p><h1>Une plateforme pour agir autrement</h1><p class="lead muted">Gabonais Autrement relie l'argent, le temps et les savoirs de la communauté à des projets concrets, partout au Gabon et dans la diaspora.</p></div>
+    <div class="grid g2" style="margin-top:28px">
+      ${[['Projets vérifiés','Identité du porteur, faisabilité et pièces justificatives contrôlées avant publication.'],
+         ['Fonds sécurisés',"Dons encaissés par des prestataires de paiement agréés, débloqués par paliers sur justificatifs, rapport d'impact publié."],
+         ['Données personnelles',"Visibilité sur la carte au choix du membre, localisation publique limitée à la ville. Coordonnées, quartier et point GPS ne sont visibles que des administrateurs, sauf si vous choisissez de partager e-mail et téléphone. Vous pouvez retirer votre profil ou supprimer votre compte à tout moment depuis « Mon compte »."],
+         ['Charte et modération','Respect, bienveillance et exactitude : les contenus, contributions et documents sont relus par la modération, qui peut masquer tout contenu contraire à la charte.']
+        ].map(([t,d]) => `<div class="panel" style="padding:22px"><strong style="font-family:var(--f-display);font-size:19px">${t}</strong><p class="muted" style="margin-top:6px">${d}</p></div>`).join('')}
+    </div>
+    <h2 style="font-size:28px;margin-top:48px">Qui fait quoi</h2>
+    <div class="panel tbl" style="margin-top:16px"><table><thead><tr><th>Acteur</th><th>Rôle sur la plateforme</th></tr></thead><tbody>
+      ${[['Porteur de projet','Publie le projet, ses besoins financiers et en compétences, puis rend compte.'],['Bénéficiaires',"Reçoivent l'accompagnement et témoignent de l'impact."],['Donateur','Finance un projet, ponctuellement ou chaque mois.'],['Accompagnateur','Met ses compétences au service des bénéficiaires.'],['Membre','Publie des contenus, des documents et des données, participe aux événements.'],['Partenaire','Co-finance, organise des événements, partage des données.'],['Modérateur','Vérifie projets et profils, valide les rapports, applique la charte.']].map(r => `<tr><td style="font-weight:600;white-space:nowrap">${r[0]}</td><td class="muted">${r[1]}</td></tr>`).join('')}
+    </tbody></table></div>
+    <div class="panel" style="padding:24px;margin-top:32px;display:flex;flex-wrap:wrap;gap:16px;justify-content:space-between;align-items:center">
+      <div><strong>Contact</strong><p class="muted small" style="margin-top:4px">${CONFIG.contact ? `Écrivez-nous : <a href="mailto:${esc(CONFIG.contact)}" style="color:var(--fg);font-weight:600">${esc(CONFIG.contact)}</a>` : 'Adresse de contact à venir.'}</p></div>
+      <a class="btn primary" href="#inscription">Rejoindre la communauté</a>
+    </div>
+  </div>`;
+}
+
+/* ---------- Suivi d'un don ---------- */
+function vDon(id){
+  return `<div class="wrap auth"><div class="page-head"><p class="eyebrow">Merci</p><h1>Votre don</h1></div><div id="donBox" class="panel" style="padding:24px;margin-top:20px;border-radius:20px"><p class="muted">Vérification du paiement…</p></div></div>`;
+}
+async function renderDon(id, tries = 0){
+  const box = $('#donBox'); if(!box) return;
+  try{
+    const d = await api('GET', '/api/donations/' + encodeURIComponent(id));
+    const st = {paye:`<div class="notice">Paiement confirmé. Merci pour votre don de ${fcfa(d.amount)} à « ${esc(d.titre)} » !</div>`,
+      en_attente:`<div class="notice warn">Paiement en cours de confirmation (${fcfa(d.amount)}${d.method === 'vir' ? ', virement à recevoir' : ''}). Cette page se met à jour toute seule.</div>`,
+      echec:`<div class="notice err">Le paiement n'a pas abouti. Aucun montant n'a été prélevé.</div>`,
+      demo:`<div class="notice warn">Mode démonstration : aucun paiement n'a été effectué.</div>`}[d.status] || '';
+    box.innerHTML = st + `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px"><a class="btn primary" href="#projet-${esc(d.projet)}">Retour au projet</a><a class="btn ghost" href="#projets">Autres projets</a></div>`;
+    if(d.status === 'en_attente' && d.method !== 'vir' && tries < 20) setTimeout(() => { if(current === 'don-' + id) renderDon(id, tries + 1); }, 4000);
+  }catch(e){ box.innerHTML = `<p class="muted">${esc(errMsg(e))}</p>`; }
+}
+
+/* ---------- Chargement des données ---------- */
+S.myVotes = [];
+let loading = null;
+async function load(){
+  if(loading) return loading;
+  loading = (async () => {
+    try{
+      const b = await api('GET', '/api/bootstrap');
+      ST.uid = b.me ? b.me.id : null; ST.email = b.me ? b.me.email : ''; ST.admin = !!(b.me && b.me.role === 'admin');
+      PROJECTS = b.projects; MEMBERS = b.members; ENG = b.engagements; MOD = b.moderation;
+      S.contribs = b.contributions; S.news = b.links; S.names = b.names; S.myVotes = b.myVotes; S.evReg = b.evReg; S.mySubs = b.mySubs;
+      S.me = b.profile; S.myContact = b.contact;
+      if(ST.admin){
+        const a = await api('GET', '/api/admin');
+        SUBS = a.subs; CONTACTS = a.contacts; PROPS = a.props; PROFILS = a.profils; JOURNAL = a.journal; ADSTATS = a;
+        a.profils.forEach(p => { S.names[p.uid] = p.nom; });
+      }
+      ST.status = 'ready';
+    }catch(e){ ST.status = ST.status === 'ready' ? 'ready' : 'error'; if(e.status !== 401) console.warn(e); }
+    setChrome(); refreshAll();
+  })();
+  try{ await loading; } finally { loading = null; }
+}
+function setChrome(){
+  const el = $('#sync');
+  el.textContent = ST.status === 'error' ? "Le serveur ne répond pas pour l'instant. Les données s'afficheront dès que la connexion sera rétablie." : '';
+  el.hidden = !el.textContent;
+  const demo = $('#demo'), ex = PROJECTS.some(p => p.exemple);
+  const msgs = [];
+  if(ex) msgs.push('Le Fonds Mbolo-Savoir est un vrai projet en préparation, les autres projets sont des exemples');
+  if(!CONFIG.paymentLive) msgs.push('les dons sont en mode démonstration');
+  demo.textContent = msgs.join(' · '); demo.hidden = !msgs.length;
+  $('#navAdmin').hidden = !ST.admin;
+  $('#hLogin').hidden = !!ST.uid;
+  $('#hJoin').textContent = ST.uid ? 'Mon compte' : 'Rejoindre';
+  $('#hJoin').setAttribute('href', ST.uid ? '#compte' : '#inscription');
+}
+/* Met à jour la page affichée sans effacer une saisie en cours */
+function refreshAll(){
+  const h = current;
+  if(!h) return;
+  const typing = document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && document.activeElement.closest('form');
+  if(h === 'accueil'){ const y = window.scrollY; $('#app').innerHTML = vAccueil(); window.scrollTo(0, y); }
+  if(h === 'competences') renderMembers();
+  if(h === 'evenements') renderContribs();
+  if(h === 'mediatheque') renderMedia();
+  if(h === 'activites') renderActivites();
+  if(h === 'admin') renderAdmin();
+  if(h === 'projets'){ renderPList(); renderMySubs(); }
+  if(h.startsWith('projet-')){
+    const p = PROJECTS.find(x => x.id === h.slice(7));
+    if(!$('#fundBox')){ if(!typing) route(true); }
+    else if(p){ $('#pColl').textContent = fcfa(p.collecte); $('#pDon').textContent = p.donateurs; $('#pBar').innerHTML = bar(pct(p)); $('#pAcc').textContent = accCount(p); $('#accList').innerHTML = accListHTML(p); }
+  }
+  if(['inscription','compte','connexion'].includes(h) && !S.insTouched && !typing) route(true);
+}
+
+/* ---------- Routage ---------- */
+const VIEWS = {accueil:vAccueil, projets:vProjets, competences:vCompetences, evenements:vEvenements, mediatheque:vMediatheque, activites:vActivites, inscription:vInscription, apropos:vApropos, admin:vAdmin, connexion:vConnexion, compte:vCompte};
+const TITLES = {accueil:'', projets:'Projets', competences:'Compétences', evenements:'Événements', mediatheque:'Médiathèque', activites:'Activités', inscription:'Mon profil', apropos:'À propos', admin:'Administration', connexion:'Connexion', compte:'Mon compte'};
+let current = '', pendingScroll = null;
+function route(keepScroll){
+  const h = decodeURIComponent((location.hash || '#accueil').slice(1));
+  let v = h, html;
+  if(h.startsWith('projet-')){ v = 'projets'; html = vProjet(h.slice(7)); }
+  else if(h.startsWith('reinitialiser=')){ v = ''; html = vReset(h.slice(14)); }
+  else if(h.startsWith('don-')){ v = 'projets'; html = vDon(h.slice(4)); }
+  else if(!VIEWS[h]){ v = 'accueil'; html = vAccueil(); }
+  else html = VIEWS[h]();
+  if(current !== h){ S.insTouched = false; if(S.photoDraft && S.photoDraft.url) URL.revokeObjectURL(S.photoDraft.url); S.photoDraft = undefined; }
+  const changed = current !== h;
+  current = h;
+  $('#app').innerHTML = html;
+  if(h === 'projets'){ renderPList(); renderMySubs(); }
+  if(h === 'competences') renderMembers();
+  if(h === 'evenements') renderContribs();
+  if(h === 'mediatheque') renderMedia();
+  if(h === 'activites') renderActivites();
+  if(h === 'admin') renderAdmin();
+  if(h.startsWith('don-')) renderDon(h.slice(4));
+  if(h.startsWith('projet-')) updatePayFields();
+  const p = h.startsWith('projet-') && PROJECTS.find(x => x.id === h.slice(7));
+  document.title = (p ? p.titre + ' · ' : TITLES[h] ? TITLES[h] + ' · ' : '') + 'Gabonais Autrement';
+  document.querySelectorAll('nav.main a').forEach(a => a.getAttribute('href')==='#'+v ? a.setAttribute('aria-current','page') : a.removeAttribute('aria-current'));
+  $('#nav').classList.remove('open'); $('#menuBtn').setAttribute('aria-expanded','false');
+  if(changed && !keepScroll){
+    if(pendingScroll){ const el = document.getElementById(pendingScroll); pendingScroll = null; if(el){ el.scrollIntoView(); return; } }
+    window.scrollTo(0,0);
+  }
+}
+window.addEventListener('hashchange', () => route());
+function updatePayFields(){
+  const m = (document.querySelector('input[name="pay"]:checked') || {}).value;
+  if($('#phoneField')) $('#phoneField').hidden = m !== 'mm';
+  const live = CONFIG.payments && CONFIG.payments[m];
+  if($('#payNote')) $('#payNote').textContent = !live ? "Mode démonstration : ce moyen de paiement n'est pas encore activé, aucun paiement ne sera effectué."
+    : m === 'vir' ? 'Les coordonnées bancaires s\'affichent après validation.' : m === 'paypal' ? 'Vous serez redirigé vers PayPal. Montant converti en euros (1 € = 655,957 FCFA).' : 'Vous serez redirigé vers la page de paiement sécurisée (Airtel Money, Moov Money ou carte).';
+}
+
+/* ---------- Interactions ---------- */
+async function act(fn, okMsg){ try{ await fn(); await load(); if(okMsg) toast(okMsg); }catch(e){ toast(errMsg(e)); } }
+document.addEventListener('click', e => {
+  if(e.target.closest('#menuBtn')){ const n = $('#nav'); const o = n.classList.toggle('open'); $('#menuBtn').setAttribute('aria-expanded', o); return; }
+  const t = e.target.closest('[data-act]'); if(!t) return;
+  const v = t.dataset.v;
+  switch(t.dataset.act){
+    case 'pcat': S.cat = v; document.querySelectorAll('[data-act="pcat"]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v===v)); renderPList(); break;
+    case 'mprov': { S.mprov = S.mprov===v ? '' : v; const sel = $('#mprov'); if(sel) sel.value = S.mprov; renderMembers(); break; }
+    case 'setmode':
+      S.mode = v;
+      if($('#fDon')){ e.preventDefault(); $('#fDon').hidden = v!=='don'; $('#fAcc').hidden = v!=='acc'; $('#contribOk').hidden = true; document.querySelectorAll('.seg button').forEach(b => b.setAttribute('aria-selected', b.dataset.v===v)); }
+      break;
+    case 'propose': if(location.hash==='#projets'){ e.preventDefault(); $('#proposer').scrollIntoView({behavior:'smooth'}); } else pendingScroll = 'proposer'; break;
+    case 'mtab': S.mtab = v; if($('#mediaMain')){ document.querySelectorAll('[data-act="mtab"]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v===v)); renderMedia(); } break;
+    case 'vote': {
+      if(!writable()) break;
+      const c = S.contribs.find(x => x.id === v); if(c){ c.voted = !c.voted; c.votes += c.voted ? 1 : -1; renderContribs(); }
+      act(() => api('POST', `/api/contributions/${encodeURIComponent(v)}/vote`));
+      break; }
+    case 'delc': if(confirmInline('c' + v)) act(() => api('DELETE', '/api/contributions/' + encodeURIComponent(v)), 'Contribution retirée.'); break;
+    case 'dell': if(confirmInline('l' + v)) act(() => api('DELETE', '/api/links/' + encodeURIComponent(v)), 'Lien retiré.'); break;
+    case 'delm': if(confirmInline('m' + v)) act(() => api('POST', `/api/admin/members/${encodeURIComponent(v)}/hide`), 'Profil retiré de la carte.'); break;
+    case 'delme': removeProfile(); break;
+    case 'donconfirm': if(confirmInline('d' + v, 'Cliquez une seconde fois pour confirmer la réception du virement.')) act(() => api('POST', `/api/admin/donations/${encodeURIComponent(v)}/confirm`), 'Virement confirmé : il est compté dans la collecte.'); break;
+    case 'adtab': S.adtab = v; renderAdmin(); window.scrollTo(0, 0); break;
+    case 'adfilter': S.adfilter = v; renderAdmin(); break;
+    case 'mod': decide(t.dataset.k, v); break;
+    case 'modundo': undoDecision(t.dataset.k); break;
+    case 'atype': S.atype = v; S.alimit = 40; document.querySelectorAll('[data-act="atype"]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v===v)); renderActivites(); break;
+    case 'aperson': S.aperson = v; S.alimit = 40; renderActivites(); if($('#aFeed')) $('#aFeed').scrollIntoView({behavior:'smooth', block:'start'}); break;
+    case 'amore': S.alimit += 40; renderActivites(); break;
+    case 'logintab': S.loginTab = v; route(true); break;
+    case 'logout': act(async () => { await api('POST', '/api/auth/logout'); location.hash = '#accueil'; }, 'Vous êtes déconnecté.'); break;
+    case 'pwdshow': { const show = $('#iPwd').type === 'password'; ['#iPwd','#iPwd2'].forEach(s => { if($(s)) $(s).type = show ? 'text' : 'password'; }); t.setAttribute('aria-pressed', show); t.setAttribute('aria-label', show ? 'Masquer le mot de passe' : 'Afficher le mot de passe'); break; }
+    case 'phdel': if(S.photoDraft && S.photoDraft.url) URL.revokeObjectURL(S.photoDraft.url); S.photoDraft = null; S.insTouched = true; updatePhotoField(); $('#phMsg').textContent = 'La photo sera retirée quand vous enregistrerez votre profil.'; break;
+    case 'copy': navigator.clipboard.writeText(v).then(() => toast('Adresse copiée.')).catch(() => toast("Copie impossible : sélectionnez l'adresse sur la fiche.")); break;
+    case 'evreg': if(writable()) act(async () => { const r = await api('POST', `/api/events/${encodeURIComponent(v)}/register`); toast(r.registered ? 'Inscription confirmée. Le lien de connexion vous sera envoyé.' : 'Inscription annulée.'); }); break;
+    case 'contact': toast(ST.uid ? "Ce membre n'a pas rendu ses coordonnées publiques. L'équipe peut vous mettre en relation : écrivez-nous depuis la page À propos." : 'Connectez-vous pour contacter un membre.'); break;
+  }
+});
+document.addEventListener('input', e => {
+  if(e.target.closest && e.target.closest('#fIns')) S.insTouched = true;
+  if(e.target.id==='iPwd' || e.target.id==='iPwd2') updatePwd();
+  if(e.target.id==='pq'){ S.q = e.target.value; renderPList(); }
+  if(e.target.id==='mq'){ S.mq = e.target.value; renderMembers(); }
+  if(e.target.id==='amtOther'){ const n = parseInt(e.target.value,10); if(n>0){ S.amount = n; document.querySelectorAll('input[name="amt"]').forEach(r => r.checked = false); $('#donBtn').textContent = `Donner ${nf.format(n)} FCFA`; } }
+});
+document.addEventListener('change', e => {
+  if(e.target.id==='aPerson'){ S.aperson = e.target.value; S.alimit = 40; renderActivites(); return; }
+  if(e.target.id==='iPhoto'){ const f = e.target.files && e.target.files[0]; e.target.value = ''; if(f) pickPhoto(f); return; }
+  const id = e.target.id;
+  if(id==='pprov'){ S.prov = e.target.value; renderPList(); }
+  if(id==='mprov'){ S.mprov = e.target.value; renderMembers(); }
+  if(id==='mdispo'){ S.mdispo = e.target.value; renderMembers(); }
+  if(e.target.name==='amt'){ S.amount = +e.target.value; $('#amtOther').value = ''; $('#donBtn').textContent = `Donner ${nf.format(S.amount)} FCFA`; }
+  if(e.target.name==='pay') updatePayFields();
+});
+/* Envoie le donateur vers le portail du prestataire (formulaire POST) */
+function postForm(action, fields){
+  const f = document.createElement('form'); f.method = 'POST'; f.action = action;
+  Object.entries(fields).forEach(([k, v]) => { const i = document.createElement('input'); i.type = 'hidden'; i.name = k; i.value = v; f.appendChild(i); });
+  document.body.appendChild(f); f.submit();
+}
+document.addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target, btn = f.querySelector('button[type="submit"]');
+  const busy = on => { if(btn) btn.disabled = on; };
+  if(f.id==='fDon'){
+    const method = (f.querySelector('input[name="pay"]:checked') || {}).value || 'mm';
+    busy(true);
+    try{
+      const r = await api('POST', '/api/donations', { projet:f.dataset.id, amount:S.amount, method, phone: $('#donPhone') ? $('#donPhone').value : '', email: $('#donMail') ? $('#donMail').value : '', anonymous: $('#anon').checked });
+      if(r.form){ postForm(r.form.action, r.form.fields); return; }
+      if(r.redirectUrl){ location.href = r.redirectUrl; return; }
+      const ok = $('#contribOk'); ok.hidden = false;
+      if(r.instructions){ const i = r.instructions;
+        ok.innerHTML = `Merci ! Pour finaliser votre don de ${fcfa(S.amount)}, faites un virement :<br><strong>${esc(i.titulaire)}</strong>${i.banque ? ' · ' + esc(i.banque) : ''}<br>IBAN : <span style="user-select:all">${esc(i.iban)}</span>${i.bic ? `<br>BIC : ${esc(i.bic)}` : ''}<br>Référence à indiquer : <strong style="user-select:all">${esc(i.reference)}</strong><br><span class="tiny">Votre don sera compté dès réception par l'équipe.</span>`;
+      } else ok.innerHTML = `Merci ! Votre intention de don de ${fcfa(S.amount)} est enregistrée. <strong>Mode démonstration :</strong> aucun paiement n'a été effectué, car ce moyen de paiement n'est pas encore activé.`;
+      busy(false);
+    }catch(err){ toast(errMsg(err)); busy(false); }
+  }
+  if(f.id==='fAcc'){
+    if(!writable()) return;
+    if(!S.me){ toast('Créez votre profil pour proposer votre aide : il sera joint à votre proposition.'); S.afterLogin = location.hash; location.hash = '#inscription'; return; }
+    busy(true);
+    const besoin = $('#accNeed').value;
+    try{
+      await api('POST', '/api/engagements', { projet:f.dataset.id, besoin, format:$('#accFmt').value, dispo:$('#accDispo').value, message:$('#accMsg').value });
+      f.reset(); await load();
+      const ok = $('#contribOk'); if(ok){ ok.hidden = false; ok.innerHTML = `Merci ! Votre proposition pour « ${esc(besoin)} » est enregistrée. Elle apparaît dans les <a href="#activites">activités de la communauté</a> ; l'équipe transmet votre message au porteur du projet.`; }
+      toast("Proposition d'aide enregistrée.");
+    }catch(err){ toast(errMsg(err)); }
+    busy(false);
+  }
+  if(f.id==='fProp'){
+    if(!writable()) return;
+    if(!S.me){ toast('Créez votre profil avant de proposer un projet : il sert de fiche porteur.'); S.afterLogin = '#projets'; location.hash = '#inscription'; return; }
+    busy(true);
+    const titre = $('#prTitre').value.trim();
+    try{
+      await api('POST', '/api/submissions', { titre, cat:$('#prCat').value, province:$('#prProv').value, montant:$('#prMont').value, desc:$('#prDesc').value, skills:$('#prSkills').value });
+      f.reset(); await load();
+      $('#propOk').hidden = false; $('#propOk').textContent = `« ${titre} » est envoyé à l'équipe de modération. Vous suivrez sa validation ci-dessous.`;
+      toast('Projet envoyé pour vérification.');
+    }catch(err){ toast(errMsg(err)); }
+    busy(false);
+  }
+  if(f.id==='fIns') saveProfile(f);
+  if(f.id==='fContrib'){
+    if(!writable()) return;
+    busy(true);
+    try{ await api('POST', '/api/contributions', { ev:EVENTS[0].id, type:f.querySelector('input[name="ctype"]:checked').value, txt:$('#cTxt').value }); f.reset(); await load(); toast('Contribution publiée.'); }
+    catch(err){ toast(errMsg(err)); }
+    busy(false);
+  }
+  if(f.id==='fNews'){
+    if(!writable()) return;
+    const url = $('#nUrl').value.trim();
+    if(!/^https?:\/\//i.test(url)){ toast("L'adresse doit commencer par https:// ou http://"); return; }
+    busy(true);
+    try{ await api('POST', '/api/links', { titre:$('#nTitre').value, url, cat:$('#nCat').value }); f.reset(); await load(); toast("Lien partagé dans le fil."); }
+    catch(err){ toast(errMsg(err)); }
+    busy(false);
+  }
+  if(f.id==='fLogin'){
+    busy(true);
+    try{
+      await api('POST', '/api/auth/login', { email:$('#lgMail').value, password:$('#lgPwd').value });
+      await load(); toast('Bienvenue !');
+      const next = S.afterLogin; S.afterLogin = null;
+      location.hash = next && next !== '#connexion' ? next : (S.me ? '#activites' : '#inscription');
+    }catch(err){ toast(errMsg(err)); busy(false); }
+  }
+  if(f.id==='fForgot'){
+    busy(true);
+    try{ await api('POST', '/api/auth/forgot', { email:$('#fgMail').value }); $('#authOk').hidden = false; $('#authOk').textContent = "Si un compte existe avec cette adresse, un e-mail vient de lui être envoyé. Pensez à regarder dans les courriers indésirables."; }
+    catch(err){ toast(errMsg(err)); }
+    busy(false);
+  }
+  if(f.id==='fReset'){
+    const pwd = checkPwd(); if(!pwd) return;
+    busy(true);
+    try{ await api('POST', '/api/auth/reset', { token:f.dataset.token, password:pwd }); await load(); toast('Mot de passe enregistré. Vous êtes connecté.'); location.hash = '#compte'; }
+    catch(err){ toast(errMsg(err)); busy(false); }
+  }
+  if(f.id==='fPwd'){
+    const pwd = checkPwd(); if(!pwd) return;
+    busy(true);
+    try{ await api('POST', '/api/auth/password', { current:$('#cpOld').value, next:pwd }); f.reset(); updatePwd(); toast('Mot de passe changé.'); }
+    catch(err){ toast(errMsg(err)); }
+    busy(false);
+  }
+  if(f.id==='fDelAcc'){
+    if(!confirmInline('delacc', 'Cliquez une seconde fois sur « Supprimer définitivement » pour confirmer.')) return;
+    busy(true);
+    try{ await api('DELETE', '/api/account', { password:$('#daPwd').value }); await load(); location.hash = '#accueil'; toast('Votre compte a été supprimé.'); }
+    catch(err){ toast(errMsg(err)); busy(false); }
+  }
+});
+
+/* ---------- Démarrage ---------- */
+(async () => {
+  try{
+    const c = await api('GET', '/api/content');
+    ({PROVINCES, DISPO, EVENTS, PROGRAMME, MEDIA, DOCS, DATA, CONTRIB_TYPES, NEWS_CATS} = c);
+    CONFIG = { paymentLive: c.paymentLive, payments: c.payments || {}, mailConfigured: c.mailConfigured, contact: c.contact || '' };
+  }catch(e){ ST.status = 'error'; }
+  route();
+  await load();
+  // Actualisation régulière quand la page est visible
+  setInterval(() => { if(document.visibilityState === 'visible' && !S.insTouched) load(); }, 30000);
+  document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'visible') load(); });
+})();

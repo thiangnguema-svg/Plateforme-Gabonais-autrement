@@ -1,0 +1,20 @@
+# Déploiement « Blueprint » sur Render : https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: gabonais-autrement
+    runtime: node
+    plan: free            # passez à "starter" (7 $/mois) pour un site toujours éveillé
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: BASE_URL
+        sync: false
+      - key: ADMIN_EMAILS
+        sync: false
+      - key: CONTACT_EMAIL
+        sync: false
