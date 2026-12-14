@@ -307,3 +307,73 @@ test('événements : proposition par un membre, validation, Zoom, demandes de co
   assert.equal((await a('POST', `/api/admin/events/${r.body.id}/zoom`)).status, 409);
   assert.equal((await autre('POST', '/api/events/dossier/join')).status, 409);
 });
+
+test('rôles sur un projet, mise en relation mentor-bénéficiaire, rendez-vous et respect des engagements', async () => {
+  const a = client(), mentor = client(), boursier = client(), autre = client();
+  if ((await a('POST', '/api/auth/login', { email: 'admin@exemple.ga', password: PWD })).status !== 200) await a('POST', '/api/auth/register', { email: 'admin@exemple.ga', password: PWD });
+  const ids = {};
+  for (const [c, mail, nom, type] of [[mentor, 'r-mentor@exemple.ga', 'Marc Mentor', 'accompagnateur'], [boursier, 'r-boursier@exemple.ga', 'Béa Boursière', 'porteur'], [autre, 'r-autre@exemple.ga', 'Autre Membre', 'les_deux']]) {
+    await c('POST', '/api/auth/register', { email: mail, password: PWD });
+    ids[mail] = (await c('GET', '/api/bootstrap')).body.me.id;
+    assert.equal((await c('PUT', '/api/profile', { ...PROFILE, nom, type, email: mail })).status, 200);
+  }
+  assert.equal((await mentor('GET', '/api/bootstrap')).body.profile.type, 'accompagnateur');
+  const mId = ids['r-mentor@exemple.ga'], bId = ids['r-boursier@exemple.ga'];
+  // Seul un administrateur attribue un rôle
+  const role = { projet: 'mbolo-savoir', uid: mId, role: 'mentor', benef: bId, mission: 'Mentorat professionnel', frequence: 'mensuel', debut: new Date(Date.now() - 75 * 864e5).toISOString().slice(0, 10) };
+  assert.equal((await mentor('POST', '/api/admin/roles', role)).status, 403);
+  assert.equal((await a('POST', '/api/admin/roles', { ...role, role: 'pirate' })).status, 400);
+  assert.equal((await a('POST', '/api/admin/roles', { ...role, benef: mId })).status, 400);
+  const r = await a('POST', '/api/admin/roles', role);
+  assert.equal(r.status, 201);
+  // 75 jours sans rendez-vous tenu pour un rythme mensuel : en retard
+  let esp = (await mentor('GET', '/api/espace')).body;
+  assert.equal(esp.roles.length, 1);
+  assert.equal(esp.roles[0].suivi.etat, 'en_retard');
+  assert.equal(esp.roles[0].benefNom, 'Béa Boursière');
+  assert.equal(esp.roles[0].benefEmail, 'r-boursier@exemple.ga');
+  // La personne accompagnée voit son mentor ; un autre membre ne voit rien
+  const eb = (await boursier('GET', '/api/espace')).body;
+  assert.equal(eb.roles[0].nom, 'Marc Mentor');
+  assert.equal((await autre('GET', '/api/espace')).body.roles.length, 0);
+  assert.equal((await autre('POST', `/api/roles/${r.body.id}/suivis`, { start: new Date().toISOString() })).status, 404);
+  // Rendez-vous passé avec compte rendu (tenu), puis rendez-vous à venir
+  const passe = await mentor('POST', `/api/roles/${r.body.id}/suivis`, { start: new Date(Date.now() - 2 * 864e5).toISOString(), duree: 60, format: 'Visio', objet: 'Point de rentrée', cr: 'Inscription validée' });
+  assert.equal(passe.status, 201);
+  const futur = await boursier('POST', `/api/roles/${r.body.id}/suivis`, { start: new Date(Date.now() + 20 * 864e5).toISOString(), objet: 'Révisions' });
+  assert.equal(futur.status, 201);
+  assert.equal((await mentor('PUT', `/api/suivis/${futur.body.id}`, { statut: 'tenu' })).status, 400); // pas encore eu lieu
+  esp = (await mentor('GET', '/api/espace')).body;
+  const s = esp.roles[0].suivi;
+  assert.equal(s.etat, 'a_jour');
+  assert.equal(s.realises, 1);
+  assert.equal(s.attendus, 2);
+  assert.equal(s.taux, 50);
+  assert.ok(s.prochain);
+  // Confirmation par l'autre participant uniquement
+  assert.equal((await mentor('POST', `/api/suivis/${passe.body.id}/confirm`)).status, 409);
+  assert.equal((await boursier('POST', `/api/suivis/${passe.body.id}/confirm`)).status, 200);
+  assert.ok((await boursier('GET', '/api/espace')).body.roles[0].suivis.find(x => x.id === passe.body.id).confirme);
+  // Suppression : seulement par la personne qui l'a créé
+  assert.equal((await mentor('DELETE', `/api/suivis/${futur.body.id}`)).status, 403);
+  assert.equal((await boursier('DELETE', `/api/suivis/${futur.body.id}`)).status, 200);
+  // Équipe publique du projet, tableau administrateur, suspension
+  const pub = (await client()('GET', '/api/bootstrap')).body;
+  assert.ok(pub.equipes.some(e => e.projet === 'mbolo-savoir' && e.uid === mId && e.role === 'mentor'));
+  assert.ok(!pub.equipes.some(e => e.uid === bId));
+  assert.equal((await a('GET', '/api/admin')).body.roles.find(x => x.id === r.body.id).suivi.realises, 1);
+  assert.equal((await a('PUT', `/api/admin/roles/${r.body.id}`, { statut: 'suspendu' })).status, 200);
+  assert.equal((await mentor('GET', '/api/espace')).body.roles[0].suivi.etat, 'suspendu');
+  assert.equal((await mentor('POST', `/api/roles/${r.body.id}/suivis`, { start: new Date().toISOString() })).status, 409);
+  // Donateur régulier : l'engagement se mesure aux dons payés ; l'espace liste aussi les dons et événements
+  const d = await a('POST', '/api/admin/roles', { projet: 'mbolo-savoir', uid: ids['r-autre@exemple.ga'], role: 'donateur', frequence: 'mensuel', montant: 10000, debut: new Date().toISOString().slice(0, 10) });
+  assert.equal(d.status, 201);
+  await autre('POST', '/api/donations', { projet: 'mbolo-savoir', amount: 10000, method: 'mm', phone: '+24177000000' });
+  const ea = (await autre('GET', '/api/espace')).body;
+  assert.equal(ea.roles[0].role, 'donateur');
+  assert.equal(ea.roles[0].suivi.etat, 'a_jour');
+  assert.equal(ea.dons.length, 1);
+  assert.equal(ea.dons[0].statut, 'demo');
+  assert.equal((await a('DELETE', `/api/admin/roles/${d.body.id}`)).status, 200);
+  assert.equal((await autre('GET', '/api/espace')).body.roles.length, 0);
+});

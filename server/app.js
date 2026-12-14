@@ -124,7 +124,7 @@ function createApp({ db, config = {} }) {
   app.get('/api/health', wrap(async (req, res) => { await db.query('SELECT 1'); res.json({ ok: true }); }));
   app.get('/api/content', (req, res) => {
     const pay = paymentStatus();
-    res.json({ PROVINCES: C.PROVINCES, DISPO: C.DISPO, EVENT_TYPES: C.EVENT_TYPES, zoom: zoom.configured(), MEDIA: C.MEDIA, DOCS: C.DOCS, DATA: C.DATA,
+    res.json({ PROVINCES: C.PROVINCES, DISPO: C.DISPO, ROLES: C.ROLES, FREQUENCES: C.FREQUENCES, PROFIL_TYPES: C.PROFIL_TYPES, EVENT_TYPES: C.EVENT_TYPES, zoom: zoom.configured(), MEDIA: C.MEDIA, DOCS: C.DOCS, DATA: C.DATA,
       CONTRIB_TYPES: C.CONTRIB_TYPES, NEWS_CATS: C.NEWS_CATS, payments: pay, paymentLive: Object.values(pay).some(Boolean), mailConfigured: mailConfigured(), contact: process.env.CONTACT_EMAIL || '' });
   });
 
@@ -160,7 +160,7 @@ function createApp({ db, config = {} }) {
     const profs = await db.query(`SELECT p.*, c.email AS c_email, c.tel AS c_tel FROM profiles p LEFT JOIN contacts c ON c.user_id = p.user_id ORDER BY p.updated_at DESC`);
     const names = {}; profs.forEach(p => { names[p.user_id] = p.nom; });
     const members = profs.filter(p => (p.visible || p.user_id === uid) && (admin || p.user_id === uid || st('membre:' + p.user_id) !== 'masque')).map(p => ({
-      uid: p.user_id, nom: p.nom, metier: p.metier, ville: p.ville, province: p.province, pays: p.pays, skills: p.skills, dispo: p.dispo,
+      uid: p.user_id, nom: p.nom, metier: p.metier, ville: p.ville, province: p.province, pays: p.pays, skills: p.skills, dispo: p.dispo, type: p.profil_type,
       photo: p.photo_id || '', joined: iso(p.joined_at), at: iso(p.updated_at), visible: p.visible, isMe: p.user_id === uid,
       email: uid && p.partage ? p.c_email : '', tel: uid && p.partage ? p.c_tel : ''
     })).filter(m => m.visible || m.isMe);
@@ -185,7 +185,7 @@ function createApp({ db, config = {} }) {
     if (uid) {
       me = { id: uid, email: req.user.email, role: req.user.role };
       const p = profs.find(x => x.user_id === uid);
-      if (p) profile = { nom: p.nom, metier: p.metier, ville: p.ville, province: p.province, pays: p.pays, skills: p.skills, dispo: p.dispo, visible: p.visible, partage: p.partage, photo: p.photo_id || '', joined: iso(p.joined_at) };
+      if (p) profile = { type: p.profil_type, nom: p.nom, metier: p.metier, ville: p.ville, province: p.province, pays: p.pays, skills: p.skills, dispo: p.dispo, visible: p.visible, partage: p.partage, photo: p.photo_id || '', joined: iso(p.joined_at) };
       const c = await db.one('SELECT * FROM contacts WHERE user_id = $1', [uid]);
       if (c) contact = { email: c.email, tel: c.tel, quartier: c.quartier, gps: c.gps_lat != null ? { lat: c.gps_lat, lng: c.gps_lng } : null };
       mySubs = (await db.query('SELECT * FROM submissions WHERE user_id = $1 ORDER BY created_at', [uid])).map(s => {
@@ -199,9 +199,14 @@ function createApp({ db, config = {} }) {
     [...contributions, ...links, ...engagements].forEach(x => { if (names[x.uid]) authorNames[x.uid] = names[x.uid]; });
     if (admin) Object.assign(authorNames, names);
 
+    // Équipe d'accompagnement publique de chaque projet (mentors et personnes ressources actifs, profils visibles)
+    const visibleUids = new Set(members.filter(m => m.visible).map(m => m.uid));
+    const equipes = (await db.query(`SELECT project_id, user_id, role FROM project_roles WHERE statut = 'actif' AND role IN ('mentor', 'ressource') ORDER BY created_at`))
+      .filter(r => visibleUids.has(r.user_id)).map(r => ({ projet: r.project_id, uid: r.user_id, role: r.role }));
+    equipes.forEach(r => { if (names[r.uid]) authorNames[r.uid] = names[r.uid]; });
     const events = await eventsList(uid, admin);
     const visibleEv = new Set(events.filter(e => e.publie || admin).map(e => e.id));
-    res.json({ me, profile, contact, mySubs, evReg, myVotes, events, members, contributions: contributions.filter(c => visibleEv.has(c.ev) || c.uid === uid), links, engagements, moderation, names: authorNames, projects: await projectsList() });
+    res.json({ me, profile, contact, mySubs, evReg, myVotes, events, equipes, members, contributions: contributions.filter(c => visibleEv.has(c.ev) || c.uid === uid), links, engagements, moderation, names: authorNames, projects: await projectsList() });
   }));
 
   // ---------- Comptes ----------
@@ -290,6 +295,7 @@ function createApp({ db, config = {} }) {
     const skills = strList(b.skills, 5, 40).map(s => s[0].toUpperCase() + s.slice(1));
     if (!skills.length) fail(400, 'Indiquez au moins une compétence.');
     const dispo = (Array.isArray(b.dispo) ? b.dispo : []).filter(k => k in C.DISPO);
+    const ptype = b.type in C.PROFIL_TYPES ? b.type : '';
     const email = str(b.email, 120), tel = str(b.tel, 30);
     if (email && !isEmail(email)) fail(400, 'Adresse e-mail de contact invalide.');
     let lat = null, lng = null;
@@ -300,10 +306,10 @@ function createApp({ db, config = {} }) {
     }
     let photo = b.photo ? String(b.photo) : null;
     if (photo && !(await db.one('SELECT id FROM photos WHERE id = $1 AND user_id = $2', [photo, uid]))) photo = null;
-    await db.query(`INSERT INTO profiles (user_id, nom, metier, skills, province, ville, pays, dispo, visible, partage, photo_id)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-      ON CONFLICT (user_id) DO UPDATE SET nom=$2, metier=$3, skills=$4, province=$5, ville=$6, pays=$7, dispo=$8, visible=$9, partage=$10, photo_id=$11, updated_at=now()`,
-      [uid, nom, metier, JSON.stringify(skills), province, ville, str(b.pays, 60), JSON.stringify(dispo), b.visible !== false, !!b.partage, photo]);
+    await db.query(`INSERT INTO profiles (user_id, nom, metier, skills, province, ville, pays, dispo, visible, partage, photo_id, profil_type)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+      ON CONFLICT (user_id) DO UPDATE SET nom=$2, metier=$3, skills=$4, province=$5, ville=$6, pays=$7, dispo=$8, visible=$9, partage=$10, photo_id=$11, profil_type=$12, updated_at=now()`,
+      [uid, nom, metier, JSON.stringify(skills), province, ville, str(b.pays, 60), JSON.stringify(dispo), b.visible !== false, !!b.partage, photo, ptype]);
     await db.query(`INSERT INTO contacts (user_id, email, tel, quartier, gps_lat, gps_lng) VALUES ($1,$2,$3,$4,$5,$6)
       ON CONFLICT (user_id) DO UPDATE SET email=$2, tel=$3, quartier=$4, gps_lat=$5, gps_lng=$6, updated_at=now()`,
       [uid, email || req.user.email, tel, str(b.quartier, 80), lat, lng]);
@@ -368,6 +374,189 @@ function createApp({ db, config = {} }) {
     await db.query('INSERT INTO engagements (id, user_id, project_id, besoin, format, dispo, message) VALUES ($1,$2,$3,$4,$5,$6,$7)',
       [id, req.user.id, str(b.projet, 80), str(b.besoin, 80), str(b.format, 60), str(b.dispo, 60), str(b.message, 1500)]);
     res.status(201).json({ id });
+  }));
+
+
+  // ---------- Rôles sur les projets et suivi de l'accompagnement ----------
+  const DAY = 864e5;
+  const isDate = d => /^\d{4}-\d{2}-\d{2}$/.test(d) && !isNaN(Date.parse(d + 'T00:00:00Z'));
+  // Respect de l'engagement : rendez-vous tenus (ou dons payés pour un donateur) comparés au rythme attendu
+  function conformite(r, suivis, dons, now) {
+    const f = C.FREQUENCES[r.frequence];
+    const faits = (r.role === 'donateur' ? dons.map(d => d.at) : suivis.filter(s => s.statut === 'tenu').map(s => s.start)).sort();
+    const dernier = faits[faits.length - 1] || '';
+    const prochain = suivis.filter(s => s.statut === 'prevu' && Date.parse(s.start) >= now - 2 * 3600e3).map(s => s.start).sort()[0] || '';
+    const base = { realises: faits.length, dernier, prochain, attendus: null, taux: null, echeance: '' };
+    if (r.statut !== 'actif') return { ...base, etat: r.statut };
+    if (!f || !f.j) return { ...base, etat: 'libre' };
+    const start = Date.parse(r.debut + 'T00:00:00+01:00');
+    if (now < start) return { ...base, etat: 'a_venir', echeance: iso(start + f.j * DAY) };
+    const end = r.fin ? Math.min(now, Date.parse(r.fin + 'T23:59:59+01:00')) : now;
+    const attendus = Math.floor(Math.max(0, end - start) / (f.j * DAY));
+    const echeance = Math.max(start, dernier ? Date.parse(dernier) : 0) + f.j * DAY;
+    const prevuAvant = prochain && Date.parse(prochain) <= echeance + 7 * DAY;
+    const etat = now > echeance + 7 * DAY ? 'en_retard' : (now > echeance - 7 * DAY && !prevuAvant ? 'a_faire' : 'a_jour');
+    return { ...base, etat, attendus, taux: attendus ? Math.min(100, Math.round(faits.length / attendus * 100)) : null, echeance: iso(echeance) };
+  }
+  const fmtSuivi = s => ({ id: s.id, role: s.role_id, start: iso(s.starts_at), duree: s.duration_min, format: s.format, objet: s.objet, lien: s.lien,
+    statut: s.statut, cr: s.compte_rendu, par: s.created_by, majPar: s.maj_par || '', confirme: iso(s.confirme_at), at: iso(s.created_at), maj: iso(s.updated_at) });
+  // cond : filtre SQL sur l'alias r (project_roles)
+  async function rolesData(cond, params) {
+    const roles = await db.query(`SELECT r.*, p.data->>'titre' AS projet_titre, pa.nom AS nom, pb.nom AS benef_nom,
+        COALESCE(NULLIF(ca.email, ''), ua.email) AS email, ca.tel AS tel, COALESCE(NULLIF(cb.email, ''), ub.email) AS benef_email, cb.tel AS benef_tel
+      FROM project_roles r LEFT JOIN projects p ON p.id = r.project_id
+      LEFT JOIN profiles pa ON pa.user_id = r.user_id LEFT JOIN users ua ON ua.id = r.user_id LEFT JOIN contacts ca ON ca.user_id = r.user_id
+      LEFT JOIN profiles pb ON pb.user_id = r.beneficiary_id LEFT JOIN users ub ON ub.id = r.beneficiary_id LEFT JOIN contacts cb ON cb.user_id = r.beneficiary_id
+      WHERE ${cond} ORDER BY r.created_at`, params);
+    if (!roles.length) return [];
+    const suivis = (await db.query(`SELECT s.* FROM suivis s JOIN project_roles r ON r.id = s.role_id WHERE ${cond} ORDER BY s.starts_at`, params)).map(fmtSuivi);
+    const dons = await db.query(`SELECT DISTINCT d.id, d.user_id, d.project_id, d.amount, d.paid_at FROM donations d
+      JOIN project_roles r ON r.user_id = d.user_id AND r.project_id = d.project_id AND r.role = 'donateur' WHERE d.status = 'paye' AND ${cond}`, params);
+    const now = Date.now();
+    return roles.map(r => {
+      const sv = suivis.filter(s => s.role === r.id);
+      const dn = r.role === 'donateur' ? dons.filter(d => d.user_id === r.user_id && d.project_id === r.project_id && iso(d.paid_at).slice(0, 10) >= r.debut)
+        .map(d => ({ id: d.id, montant: Number(d.amount), at: iso(d.paid_at) })) : [];
+      return { id: r.id, projet: r.project_id, projetTitre: r.projet_titre || 'Projet retiré', uid: r.user_id, nom: r.nom || 'Membre sans profil', email: r.email || '', tel: r.tel || '',
+        role: r.role, mission: r.mission, benef: r.beneficiary_id || '', benefNom: r.beneficiary_id ? (r.benef_nom || 'Membre sans profil') : '', benefEmail: r.beneficiary_id ? (r.benef_email || '') : '', benefTel: r.beneficiary_id ? (r.benef_tel || '') : '',
+        frequence: r.frequence, montant: Number(r.montant), debut: r.debut, fin: r.fin, statut: r.statut, engagement: r.engagement_id || '', at: iso(r.created_at),
+        suivis: sv, dons: dn, totalDons: dn.reduce((t, d) => t + d.montant, 0), suivi: conformite(r, sv, dn, now) };
+    });
+  }
+  async function notify(uids, subject, text) {
+    for (const id of [...new Set(uids.filter(Boolean))]) {
+      try {
+        const u = await db.one('SELECT u.email, c.email AS c_email FROM users u LEFT JOIN contacts c ON c.user_id = u.id WHERE u.id = $1', [id]);
+        if (u) await sendMail({ to: u.c_email || u.email, subject, text: text + `\n\nRetrouvez le détail dans votre espace : ${cfg.baseUrl || ''}/#compte\n\nGabonais Autrement` });
+      } catch (e) { console.error('E-mail non envoyé :', e.message); }
+    }
+  }
+  // Rôle accessible : titulaire, personne accompagnée, ou administrateur
+  async function roleFor(req, id) {
+    needUser(req);
+    const r = await db.one('SELECT * FROM project_roles WHERE id = $1', [id]);
+    if (!r || !(req.isAdmin || r.user_id === req.user.id || r.beneficiary_id === req.user.id)) fail(404, 'Rôle introuvable.');
+    return r;
+  }
+
+  // Espace personnel : rôles, rendez-vous, événements, dons, propositions
+  app.get('/api/espace', wrap(async (req, res) => {
+    needUser(req);
+    const uid = req.user.id;
+    const roles = await rolesData('(r.user_id = $1 OR r.beneficiary_id = $1)', [uid]);
+    const evs = (await db.query(`SELECT e.id, e.titre, e.starts_at, e.duration_min,
+        EXISTS (SELECT 1 FROM event_registrations r WHERE r.event_id = e.id AND r.user_id = $1) AS inscrit,
+        (SELECT MAX(j.at) FROM event_joins j WHERE j.event_id = e.id AND j.user_id = $1) AS rejoint
+      FROM events e WHERE e.id IN (SELECT event_id FROM event_registrations WHERE user_id = $1 UNION SELECT event_id FROM event_joins WHERE user_id = $1)
+      ORDER BY e.starts_at`, [uid])).map(e => ({ id: e.id, titre: e.titre, start: iso(e.starts_at), duree: e.duration_min, inscrit: e.inscrit, rejoint: iso(e.rejoint) }));
+    const dons = (await db.query(`SELECT d.id, d.project_id, d.amount, d.method, d.status, d.created_at, d.paid_at, p.data->>'titre' AS titre
+      FROM donations d LEFT JOIN projects p ON p.id = d.project_id WHERE d.user_id = $1 ORDER BY d.created_at DESC LIMIT 200`, [uid]))
+      .map(d => ({ id: d.id, projet: d.project_id, titre: d.titre || 'Projet retiré', montant: Number(d.amount), method: d.method, statut: d.status, at: iso(d.created_at), paye: iso(d.paid_at) }));
+    const engagements = (await db.query(`SELECT e.id, e.project_id, e.besoin, e.created_at, m.statut, p.data->>'titre' AS titre FROM engagements e
+      LEFT JOIN moderation m ON m.key = 'eng:' || e.id LEFT JOIN projects p ON p.id = e.project_id WHERE e.user_id = $1 ORDER BY e.created_at DESC`, [uid]))
+      .map(e => ({ id: e.id, projet: e.project_id, titre: e.titre || 'Projet retiré', besoin: e.besoin, statut: e.statut || '', at: iso(e.created_at) }));
+    res.json({ roles, events: evs, dons, engagements });
+  }));
+
+  function roleInput(b, partial) {
+    const out = {};
+    if (!partial || 'role' in b) out.role = b.role in C.ROLES ? b.role : fail(400, 'Rôle inconnu.');
+    if (!partial || 'frequence' in b) out.frequence = (b.frequence || 'aucune') in C.FREQUENCES ? (b.frequence || 'aucune') : fail(400, 'Rythme inconnu.');
+    if (!partial || 'mission' in b) out.mission = str(b.mission, 200);
+    if (!partial || 'montant' in b) out.montant = Math.max(0, Math.min(1e10, Math.round(+b.montant || 0)));
+    if (!partial || 'debut' in b) out.debut = isDate(String(b.debut || '')) ? b.debut : fail(400, 'Date de début invalide.');
+    if (!partial || 'fin' in b) out.fin = !b.fin ? '' : isDate(String(b.fin)) ? b.fin : fail(400, 'Date de fin invalide.');
+    if ('statut' in b) out.statut = ['actif', 'suspendu', 'termine'].includes(b.statut) ? b.statut : fail(400, 'Statut inconnu.');
+    return out;
+  }
+  app.post('/api/admin/roles', json, wrap(async (req, res) => {
+    needAdmin(req);
+    const b = req.body || {}, v = roleInput(b);
+    const projet = await db.one(`SELECT id, data->>'titre' AS titre FROM projects WHERE id = $1`, [str(b.projet, 80)]);
+    if (!projet) fail(404, 'Projet introuvable.');
+    const uid = str(b.uid, 80), benef = str(b.benef, 80) || null;
+    if (!(await db.one('SELECT id FROM users WHERE id = $1', [uid]))) fail(404, 'Membre introuvable.');
+    if (benef && (benef === uid || !(await db.one('SELECT id FROM users WHERE id = $1', [benef])))) fail(400, 'Personne accompagnée invalide.');
+    if (v.fin && v.fin < v.debut) fail(400, 'La date de fin précède la date de début.');
+    const id = newId();
+    await db.query(`INSERT INTO project_roles (id, project_id, user_id, role, mission, beneficiary_id, frequence, montant, debut, fin, engagement_id, created_by)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, [id, projet.id, uid, v.role, v.mission, benef, v.frequence, v.montant, v.debut, v.fin, str(b.engagement, 80) || null, req.user.id]);
+    await db.query('INSERT INTO moderation_log (key, statut, admin_id) VALUES ($1, $2, $3)', ['role:' + id, 'role_attribue', req.user.id]);
+    const label = C.ROLES[v.role].l.toLowerCase(), freq = C.FREQUENCES[v.frequence];
+    await notify([uid], `Votre rôle sur « ${projet.titre} »`, `L'équipe Gabonais Autrement vous a attribué le rôle de ${label} sur le projet « ${projet.titre} ».${v.mission ? `\nMission : ${v.mission}` : ''}${freq.j ? `\nEngagement : ${v.role === 'donateur' ? `un don ${freq.d}` : freq.l.toLowerCase()}, à partir du ${v.debut}.` : ''}`);
+    if (benef) await notify([benef], `Votre accompagnement sur « ${projet.titre} »`, `Un ${label} vous accompagne désormais sur le projet « ${projet.titre} ». Ses coordonnées et vos rendez-vous de suivi sont dans votre espace.`);
+    res.status(201).json({ id });
+  }));
+  app.put('/api/admin/roles/:id', json, wrap(async (req, res) => {
+    needAdmin(req);
+    const r = await db.one('SELECT * FROM project_roles WHERE id = $1', [req.params.id]);
+    if (!r) fail(404, 'Rôle introuvable.');
+    const v = { ...r, ...roleInput(req.body || {}, true) };
+    if ('benef' in (req.body || {})) {
+      v.beneficiary_id = str(req.body.benef, 80) || null;
+      if (v.beneficiary_id && (v.beneficiary_id === r.user_id || !(await db.one('SELECT id FROM users WHERE id = $1', [v.beneficiary_id])))) fail(400, 'Personne accompagnée invalide.');
+    }
+    if (v.fin && v.fin < v.debut) fail(400, 'La date de fin précède la date de début.');
+    await db.query('UPDATE project_roles SET role=$2, mission=$3, beneficiary_id=$4, frequence=$5, montant=$6, debut=$7, fin=$8, statut=$9 WHERE id = $1',
+      [r.id, v.role, v.mission, v.beneficiary_id, v.frequence, v.montant, v.debut, v.fin, v.statut]);
+    if (v.statut !== r.statut) await db.query('INSERT INTO moderation_log (key, statut, admin_id) VALUES ($1, $2, $3)', ['role:' + r.id, 'role_' + v.statut, req.user.id]);
+    res.json({ ok: true });
+  }));
+  app.delete('/api/admin/roles/:id', wrap(async (req, res) => {
+    needAdmin(req);
+    const r = await db.query('DELETE FROM project_roles WHERE id = $1 RETURNING id', [req.params.id]);
+    if (!r.length) fail(404, 'Rôle introuvable.');
+    await db.query('INSERT INTO moderation_log (key, statut, admin_id) VALUES ($1, $2, $3)', ['role:' + req.params.id, 'role_retire', req.user.id]);
+    res.json({ ok: true });
+  }));
+
+  const SUIVI_FORMATS = ['Visio', 'Téléphone', 'En personne'];
+  app.post('/api/roles/:id/suivis', json, wrap(async (req, res) => {
+    const r = await roleFor(req, req.params.id), b = req.body || {};
+    if (r.statut !== 'actif') fail(409, 'Ce rôle est suspendu ou terminé.');
+    const start = new Date(b.start);
+    if (isNaN(start)) fail(400, 'Indiquez la date et l\'heure du rendez-vous.');
+    const lien = str(b.lien, 500);
+    if (lien && !/^https:\/\/\S+$/i.test(lien)) fail(400, 'Le lien doit commencer par https://');
+    const passe = start.getTime() < Date.now() - 3600e3;
+    const id = newId();
+    await db.query(`INSERT INTO suivis (id, role_id, starts_at, duration_min, format, objet, lien, statut, compte_rendu, created_by, maj_par) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10)`,
+      [id, r.id, start.toISOString(), Math.max(15, Math.min(480, Math.round(+b.duree || 60))), SUIVI_FORMATS.includes(b.format) ? b.format : 'Visio',
+        str(b.objet, 200), lien, passe ? 'tenu' : 'prevu', passe ? str(b.cr, 3000) : '', req.user.id]);
+    const titre = (await db.one(`SELECT data->>'titre' AS t FROM projects WHERE id = $1`, [r.project_id]) || {}).t || 'un projet';
+    const quand = start.toLocaleString('fr-FR', { timeZone: 'Africa/Libreville', dateStyle: 'full', timeStyle: 'short' });
+    if (!passe) await notify([r.user_id, r.beneficiary_id].filter(x => x !== req.user.id), `Rendez-vous de suivi le ${quand}`,
+      `Un rendez-vous de suivi est prévu le ${quand} (heure de Libreville) pour le projet « ${titre} ».${b.objet ? `\nObjet : ${str(b.objet, 200)}` : ''}${lien ? `\nLien : ${lien}` : ''}`);
+    res.status(201).json({ id });
+  }));
+  async function suiviFor(req) {
+    needUser(req);
+    const s = await db.one('SELECT * FROM suivis WHERE id = $1', [req.params.id]);
+    if (!s) fail(404, 'Rendez-vous introuvable.');
+    const r = await roleFor(req, s.role_id);
+    return { s, r };
+  }
+  app.put('/api/suivis/:id', json, wrap(async (req, res) => {
+    const { s } = await suiviFor(req), b = req.body || {};
+    const statut = ['prevu', 'tenu', 'manque', 'annule'].includes(b.statut) ? b.statut : s.statut;
+    if (statut === 'tenu' && new Date(s.starts_at).getTime() > Date.now() + 3600e3) fail(400, 'Ce rendez-vous n\'a pas encore eu lieu.');
+    const cr = 'cr' in b ? str(b.cr, 3000) : s.compte_rendu;
+    await db.query('UPDATE suivis SET statut = $2, compte_rendu = $3, maj_par = $4, updated_at = now(), confirme_at = CASE WHEN $2 = statut THEN confirme_at ELSE NULL END WHERE id = $1', [s.id, statut, cr, req.user.id]);
+    res.json({ ok: true });
+  }));
+  // L'autre partie confirme que le rendez-vous a bien eu lieu
+  app.post('/api/suivis/:id/confirm', wrap(async (req, res) => {
+    const { s } = await suiviFor(req);
+    if (s.statut !== 'tenu') fail(409, 'Seul un rendez-vous tenu peut être confirmé.');
+    if (s.maj_par === req.user.id) fail(409, 'La confirmation revient à l\'autre participant.');
+    await db.query('UPDATE suivis SET confirme_at = now() WHERE id = $1', [s.id]);
+    res.json({ ok: true });
+  }));
+  app.delete('/api/suivis/:id', wrap(async (req, res) => {
+    const { s } = await suiviFor(req);
+    if (!req.isAdmin && s.created_by !== req.user.id) fail(403, 'Seule la personne qui a créé ce rendez-vous peut le supprimer.');
+    await db.query('DELETE FROM suivis WHERE id = $1', [s.id]);
+    res.json({ ok: true });
   }));
 
   // ---------- Événements ----------
@@ -570,7 +759,7 @@ function createApp({ db, config = {} }) {
     const props = {};
     (await db.query(`SELECT id, message FROM engagements WHERE message <> ''`)).forEach(e => { props[e.id] = e.message; });
     const profils = (await db.query('SELECT * FROM profiles ORDER BY joined_at DESC')).map(p => ({
-      uid: p.user_id, nom: p.nom, metier: p.metier, ville: p.ville, province: p.province, pays: p.pays, skills: p.skills, dispo: p.dispo,
+      uid: p.user_id, nom: p.nom, metier: p.metier, ville: p.ville, province: p.province, pays: p.pays, skills: p.skills, dispo: p.dispo, type: p.profil_type,
       photo: p.photo_id || '', joined: iso(p.joined_at), at: iso(p.updated_at), visible: p.visible }));
     const journal = (await db.query('SELECT key, statut, note, admin_id, at FROM moderation_log ORDER BY at DESC LIMIT 500')).map(l => ({ ...l, at: iso(l.at) }));
     const dons = await db.one(`SELECT COUNT(*) FILTER (WHERE status = 'paye')::int AS payes, COALESCE(SUM(amount) FILTER (WHERE status = 'paye'), 0) AS total,
@@ -586,7 +775,7 @@ function createApp({ db, config = {} }) {
         (SELECT COUNT(*) FROM zoom_participants z WHERE z.event_id = e.id)::int AS connexions,
         (SELECT COUNT(*) FROM zoom_participants z WHERE z.event_id = e.id AND z.left_at IS NULL)::int AS en_ligne
       FROM events e`)).forEach(e => { evStats[e.id] = { inscrits: e.inscrits, demandes: e.demandes, demandeurs: e.demandeurs, connexions: e.connexions, enLigne: e.en_ligne, zoom: e.zoom_meeting_id || '', lien: e.lien, startUrl: e.zoom_start_url || '' }; });
-    res.json({ evStats, zoom: { api: zoom.configured(), webhook: zoom.webhookConfigured() }, subs, contacts, props, profils, journal, dons: { ...dons, total: Number(dons.total) }, donsListe, comptes: users.n, payments: paymentStatus() });
+    res.json({ roles: await rolesData('TRUE', []), evStats, zoom: { api: zoom.configured(), webhook: zoom.webhookConfigured() }, subs, contacts, props, profils, journal, dons: { ...dons, total: Number(dons.total) }, donsListe, comptes: users.n, payments: paymentStatus() });
   }));
 
   async function applyProjectDecision(subId, statut) {

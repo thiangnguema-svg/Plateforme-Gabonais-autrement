@@ -39,4 +39,26 @@ const DATA = [
 ];
 const CONTRIB_TYPES = ['Idée','Témoignage','Donnée','Recommandation'];
 const NEWS_CATS = ['Économie','Éducation','Santé','Environnement','Appels à projets'];
-module.exports = { PROVINCES, DISPO, SEED_EVENTS, EVENT_TYPES, MEDIA, DOCS, DATA, CONTRIB_TYPES, NEWS_CATS };
+
+// Rôles qu'un membre peut tenir sur un projet. g : acc = apporte un accompagnement, ben = le reçoit.
+const ROLES = {
+  mentor: { l: 'Mentor', g: 'acc' },
+  ressource: { l: 'Personne ressource', g: 'acc' },
+  donateur: { l: 'Donateur régulier', g: 'acc' },
+  beneficiaire: { l: 'Bénéficiaire accompagné', g: 'ben' },
+  porteur: { l: 'Porteur de projet', g: 'ben' }
+};
+// Rythme d'engagement attendu (j = nombre de jours entre deux rendez-vous ou deux dons)
+const FREQUENCES = {
+  hebdo: { l: '1 rendez-vous par semaine', d: 'par semaine', j: 7 },
+  quinzaine: { l: '1 rendez-vous toutes les deux semaines', d: 'toutes les deux semaines', j: 14 },
+  mensuel: { l: '1 rendez-vous par mois', d: 'par mois', j: 30 },
+  trimestriel: { l: '1 rendez-vous par trimestre', d: 'par trimestre', j: 91 },
+  aucune: { l: 'Pas de rythme fixé', d: '', j: 0 }
+};
+const PROFIL_TYPES = {
+  porteur: 'Porteur de projet ou bénéficiaire',
+  accompagnateur: 'Accompagnateur (mentor, personne ressource, donateur)',
+  les_deux: 'Les deux'
+};
+module.exports = { ROLES, FREQUENCES, PROFIL_TYPES, PROVINCES, DISPO, SEED_EVENTS, EVENT_TYPES, MEDIA, DOCS, DATA, CONTRIB_TYPES, NEWS_CATS };

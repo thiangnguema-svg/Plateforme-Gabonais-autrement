@@ -80,6 +80,7 @@ nav.main a[aria-current="page"]{color:var(--green);border-color:var(--green)}
 .chip.green{background:var(--green-soft);color:var(--green-ink)}
 .chip.yellow{background:var(--yellow-soft);color:var(--yellow-ink)}
 .chip.red{background:#FBE3E2;color:#8C1D18}
+.chip.ok{background:#E2F3E7;color:#17592D}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .panel{background:var(--surface);border:1px solid var(--line);border-radius:18px}
 .bar{height:8px;background:var(--surface-2);border-radius:99px;overflow:hidden}

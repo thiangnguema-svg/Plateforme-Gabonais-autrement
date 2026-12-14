@@ -180,3 +180,42 @@ CREATE TABLE IF NOT EXISTS zoom_participants (
 );
 CREATE INDEX IF NOT EXISTS event_joins_ev ON event_joins(event_id);
 CREATE INDEX IF NOT EXISTS zoom_participants_ev ON zoom_participants(event_id);
+-- Type de profil : porteur de projet ou bénéficiaire, accompagnateur, ou les deux
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS profil_type TEXT NOT NULL DEFAULT '';
+-- Rôles attribués par l'administration sur un projet (mentor, personne ressource, donateur, bénéficiaire, porteur)
+CREATE TABLE IF NOT EXISTS project_roles (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role TEXT NOT NULL,
+  mission TEXT NOT NULL DEFAULT '',
+  beneficiary_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  frequence TEXT NOT NULL DEFAULT 'aucune',
+  montant BIGINT NOT NULL DEFAULT 0,
+  debut TEXT NOT NULL,
+  fin TEXT NOT NULL DEFAULT '',
+  statut TEXT NOT NULL DEFAULT 'actif',
+  engagement_id TEXT,
+  created_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Rendez-vous de suivi (entretiens de mentorat, points d'étape) et leurs comptes rendus
+CREATE TABLE IF NOT EXISTS suivis (
+  id TEXT PRIMARY KEY,
+  role_id TEXT NOT NULL REFERENCES project_roles(id) ON DELETE CASCADE,
+  starts_at TIMESTAMPTZ NOT NULL,
+  duration_min INTEGER NOT NULL DEFAULT 60,
+  format TEXT NOT NULL DEFAULT '',
+  objet TEXT NOT NULL DEFAULT '',
+  lien TEXT NOT NULL DEFAULT '',
+  statut TEXT NOT NULL DEFAULT 'prevu',
+  compte_rendu TEXT NOT NULL DEFAULT '',
+  created_by TEXT,
+  maj_par TEXT,
+  confirme_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS project_roles_user ON project_roles(user_id);
+CREATE INDEX IF NOT EXISTS project_roles_benef ON project_roles(beneficiary_id);
+CREATE INDEX IF NOT EXISTS suivis_role ON suivis(role_id);
