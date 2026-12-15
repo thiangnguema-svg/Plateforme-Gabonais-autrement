@@ -47,7 +47,7 @@ const P = {
  cross:'<rect x="3" y="3" width="18" height="18" rx="4"/><path d="M12 8v8M8 12h8"/>',
  sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
  wave:'<path d="M3 15c3-3 6 3 9 0s6 3 9 0M3 9c3-3 6 3 9 0s6 3 9 0"/>',
- check:'<path d="m5 12 5 5 9-10"/>', up:'<path d="M12 19V5M5 12l7-7 7 7"/>',
+ upload:'<path d="M12 16V4M7 9l5-5 5 5M4 20h16"/>', check:'<path d="m5 12 5 5 9-10"/>', up:'<path d="M12 19V5M5 12l7-7 7 7"/>',
  play:'<path d="M8 5v14l11-7z" fill="currentColor"/>', mic:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
  back:'<path d="M15 5l-7 7 7 7"/>', pin:'<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
  eye:'<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'
@@ -95,10 +95,35 @@ function equipeHTML(p){
   if(!rows.length) return `<p class="small muted">L'équipe d'accompagnement sera présentée ici dès que des mentors ou des personnes ressources seront attribués au projet.</p>`;
   return rows.map((r,i) => { const m = MEMBERS.find(x => x.uid === r.uid); return `<div style="display:flex;gap:12px;align-items:center">${avatar(authorName(r.uid), i, m && m.photo)}<div style="min-width:0"><p style="font-weight:600;font-size:15px">${esc(authorName(r.uid))}</p><p class="tiny muted">${esc(roleLabel(r.role))}${m && m.metier ? ' · ' + esc(m.metier) : ''}</p></div></div>`; }).join('');
 }
+/* ---------- Image d'illustration des projets ---------- */
+const pimgUrl = p => `/api/projets/${encodeURIComponent(p.id)}/image?v=${encodeURIComponent(p.image)}`;
+const pimgArt = (p, size, w) => p.image ? `<img src="${esc(pimgUrl(p))}" alt="" loading="lazy" decoding="async">` : ico(CATICO[p.cat]||'heart', size, w);
+const canEditProjet = p => !!(ST.admin || (ST.uid && p.porteurUid === ST.uid));
+// Redimensionne l'image (1600 px de large au plus, proportions conservées) avant l'envoi
+async function shrinkCover(file){
+  const url = URL.createObjectURL(file);
+  try{
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    const k = Math.min(1, 1600 / img.naturalWidth, 1600 / img.naturalHeight);
+    const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+    return await new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('encode')), 'image/jpeg', 0.85));
+  } finally { URL.revokeObjectURL(url); }
+}
+async function pickProjectImage(input){
+  const f = input.files && input.files[0], pid = input.dataset.pid; input.value = '';
+  if(!f) return;
+  const msg = $('#pImgMsg');
+  if(!/^image\/(jpeg|png|webp)$/.test(f.type)){ msg.textContent = 'Choisissez une image JPG, PNG ou WebP.'; return; }
+  msg.textContent = 'Envoi de l\'image…';
+  let blob; try{ blob = await shrinkCover(f); }catch(err){ msg.textContent = "Cette image n'a pas pu être lue. Essayez-en une autre."; return; }
+  act(() => api('PUT', `/api/projets/${encodeURIComponent(pid)}/image`, blob, true), 'Image du projet mise à jour.');
+}
+const pimgCtl = p => canEditProjet(p) ? `<div class="imgctl"><label class="btn ghost sm" for="pImgFile">${ico('upload',16,2)} ${p.image ? 'Changer l\'image' : 'Ajouter une image d\'illustration'}</label><input type="file" id="pImgFile" data-pid="${esc(p.id)}" accept="image/jpeg,image/png,image/webp" hidden>${p.image ? `<button class="btn ghost sm" data-act="pimgdel" data-v="${esc(p.id)}">Retirer l'image</button>` : ''}<span class="tiny muted" id="pImgMsg">Image paysage conseillée (JPG, PNG ou WebP). Elle s'affiche ici et sur la carte du projet.</span></div>` : '';
 function pcard(p){
   const open = (p.besoins || []).filter(b => b.s !== 'Pourvu');
   return `<a class="panel pcard" href="#projet-${esc(p.id)}">
-    <div class="pimg" style="background:var(--${p.tint || 'blue-soft'});color:var(--fg)">${ico(CATICO[p.cat]||'heart',48,1.4)}<span class="pill">${esc(lieu(p))}</span></div>
+    <div class="pimg${p.image ? ' has-img' : ''}" style="background:var(--${p.tint || 'blue-soft'});color:var(--fg)">${pimgArt(p,48,1.4)}<span class="pill">${esc(lieu(p))}</span></div>
     <div class="pbody">
       <p class="eyebrow">${esc(p.cat)}${p.exemple ? ' · exemple' : ''}</p>
       ${choisi(p.id) ? '<span class="chip ok" style="font-weight:700;align-self:flex-start">Choisi par la communauté</span>' : ''}
@@ -152,7 +177,7 @@ function vAccueil(){
       </div>
     </div>
     ${f ? `<article class="panel hero-card" style="overflow:hidden">
-      <div class="pimg" style="height:180px;background:var(--${f.tint});color:var(--fg)">${ico(CATICO[f.cat]||'heart',56,1.3)}<span class="pill">${esc(lieu(f))}</span></div>
+      <div class="pimg${f.image ? ' has-img' : ''}" style="height:180px;background:var(--${f.tint || 'blue-soft'});color:var(--fg)">${pimgArt(f,56,1.3)}<span class="pill">${esc(lieu(f))}</span></div>
       <div style="padding:22px 24px 24px;display:flex;flex-direction:column;gap:12px">
         <p class="eyebrow">Projet à la une · ${esc(f.cat)}</p>
         <h2 style="font-size:23px;line-height:1.2">${esc(f.titre)}</h2>
@@ -356,7 +381,8 @@ function vProjet(id){
         <div class="chips"><span class="chip green" style="font-weight:600">${esc(p.cat)}</span><span class="chip" style="font-weight:600">${ico('pin',14,2)} ${esc(lieu(p))}</span>${p.statut ? `<span class="chip yellow" style="font-weight:600">${esc(p.statut)}</span>` : `<span class="chip" style="background:var(--fg);color:var(--bg);font-weight:600">${ico('check',14,2.4)} Projet vérifié</span>`}${p.exemple ? '<span class="chip red" style="font-weight:600">Projet d\'exemple</span>' : ''}${choisi(p.id) ? '<span class="chip ok" style="font-weight:700">Choisi par la communauté</span>' : ''}</div>
         <h1 style="font-size:clamp(30px,4.4vw,44px);margin-top:16px">${esc(p.titre)}</h1>
         <p class="muted" style="font-size:18px;margin-top:10px">Porté par ${esc(p.porteur)} · ${esc(p.benef)}</p>
-        <div class="pimg" style="height:320px;border-radius:20px;margin-top:22px;background:var(--${p.tint || 'blue-soft'});color:var(--fg);justify-content:center;align-items:center">${ico(CATICO[p.cat]||'heart',96,1)}</div>
+        <div class="pimg${p.image ? ' has-img' : ''}" id="pImgBox" data-v="${esc(p.image || '')}" style="height:320px;border-radius:20px;margin-top:22px;background:var(--${p.tint || 'blue-soft'});color:var(--fg);justify-content:center;align-items:center">${pimgArt(p,96,1)}</div>
+        <div id="pImgCtl">${pimgCtl(p)}</div>
         <section style="margin-top:32px"><h2 style="font-size:24px">Le projet</h2><p style="margin-top:10px;font-size:17px;line-height:1.65;max-width:68ch;white-space:pre-line">${esc(p.desc)}</p></section>
         ${projetDetails(p)}
         <section style="margin-top:32px"><h2 style="font-size:24px">Budget prévisionnel</h2>
@@ -364,7 +390,7 @@ function vProjet(id){
           <p class="small muted" style="margin-top:10px">${esc(p.budgetNote || 'Fonds placés en séquestre et débloqués en 3 paliers, sur présentation des justificatifs.')}</p></section>
         ${(p.besoins || []).length ? `<section style="margin-top:32px"><h2 style="font-size:24px">Besoins d'accompagnement</h2><p class="muted" style="margin-top:6px">Les bénéficiaires recherchent des membres prêts à partager leurs compétences.</p>
           <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(230px,1fr));margin-top:16px">${p.besoins.map(b => `<div class="panel need"><strong>${esc(b.c)}</strong><p class="small muted" style="margin-top:4px">${esc(b.d)}</p><p class="tiny" style="margin-top:10px;font-weight:600;color:${b.s==='Pourvu'?'var(--muted)':'var(--green)'}">${b.s==='Pourvu'?'Pourvu':'Recherche en cours'}</p></div>`).join('')}</div></section>` : ''}
-        ${(p.docs || []).length || ST.admin || (ST.uid && p.porteurUid === ST.uid) ? `<section style="margin-top:32px"><h2 style="font-size:24px">Documents du projet</h2><p class="muted" style="margin-top:6px">Pièces publiées par le porteur ou l'équipe : budget, devis, statuts, photos…</p><div style="margin-top:14px" id="docsBox">${docsBoxHTML(p)}</div>${ST.admin || (ST.uid && p.porteurUid === ST.uid) ? docUploadForm(p.id, ST.admin ? 'Ajouter des documents (équipe)' : 'Ajouter des documents') : ''}</section>` : ''}
+        ${(p.docs || []).length || ST.admin || (ST.uid && p.porteurUid === ST.uid) ? `<section style="margin-top:32px"><h2 style="font-size:24px">Documents du projet</h2><p class="muted" style="margin-top:6px">Pièces publiées par le porteur ou l'équipe : budget, devis, statuts, photos…</p><div style="margin-top:14px" id="docsBox">${docsBoxHTML(p)}</div>${canEditProjet(p) ? docUploadForm(p.id, ST.admin ? 'Ajouter des documents (équipe)' : 'Ajouter des documents') : ''}</section>` : ''}
         ${p.maj ? `<section style="margin-top:32px"><h2 style="font-size:24px">Dernière mise à jour</h2><div class="panel" style="padding:20px;margin-top:14px"><p class="tiny muted">${esc(p.majDate || '')}</p><p style="margin-top:6px">${esc(p.maj)}</p></div>${p.source ? `<p class="tiny muted" style="margin-top:12px">Source : ${esc(p.source)}</p>` : ''}</section>` : ''}
       </div>
       <aside class="side">
@@ -1622,7 +1648,7 @@ function refreshAll(){
   if(h.startsWith('projet-')){
     const p = PROJECTS.find(x => x.id === h.slice(7));
     if(!$('#fundBox')){ if(!typing) route(true); }
-    else if(p){ $('#pColl').textContent = fcfa(p.collecte); $('#pDon').textContent = p.donateurs; $('#pBar').innerHTML = bar(pct(p)); $('#pAcc').textContent = accCount(p); $('#accList').innerHTML = accListHTML(p); if($('#equipe')) $('#equipe').innerHTML = equipeHTML(p); if($('#docsBox')) $('#docsBox').innerHTML = docsBoxHTML(p); }
+    else if(p){ const ib = $('#pImgBox'); if(ib && ib.dataset.v !== p.image){ ib.dataset.v = p.image; ib.classList.toggle('has-img', !!p.image); ib.innerHTML = pimgArt(p,96,1); $('#pImgCtl').innerHTML = pimgCtl(p); } $('#pColl').textContent = fcfa(p.collecte); $('#pDon').textContent = p.donateurs; $('#pBar').innerHTML = bar(pct(p)); $('#pAcc').textContent = accCount(p); $('#accList').innerHTML = accListHTML(p); if($('#equipe')) $('#equipe').innerHTML = equipeHTML(p); if($('#docsBox')) $('#docsBox').innerHTML = docsBoxHTML(p); }
   }
   if(['inscription','connexion'].includes(h) && !S.insTouched && !typing) route(true);
   if(h === 'compte' && !typing){ const y = window.scrollY; preserve(() => route(true)); window.scrollTo(0, y); }
@@ -1691,6 +1717,7 @@ document.addEventListener('click', e => {
     case 'scclose': if(confirmInline('sc' + v, 'Cliquez une seconde fois pour clôturer le vote maintenant.')) act(() => api('PUT', '/api/admin/scrutins/' + encodeURIComponent(v), { action:'cloturer' }), 'Vote clôturé : les résultats sont publics.'); break;
     case 'scwin': act(() => api('PUT', '/api/admin/scrutins/' + encodeURIComponent(t.dataset.k), { gagnant:v }), v ? 'Projet retenu : il est mis en avant sur le site.' : 'Désignation annulée.'); break;
     case 'scdel': if(confirmInline('scd' + v, 'Cliquez une seconde fois pour supprimer ce vote et toutes ses voix.')) act(() => api('DELETE', '/api/admin/scrutins/' + encodeURIComponent(v)), 'Vote supprimé.'); break;
+    case 'pimgdel': if(confirmInline('pimg' + v, 'Cliquez une seconde fois pour retirer l\'image du projet.')) act(() => api('DELETE', `/api/projets/${encodeURIComponent(v)}/image`), 'Image retirée.'); break;
     case 'docdel': if(confirmInline('doc' + v, 'Cliquez une seconde fois pour retirer ce document.')) act(() => api('DELETE', '/api/documents/' + encodeURIComponent(v)), 'Document retiré.'); break;
     case 'propose': if(location.hash==='#projets'){ e.preventDefault(); $('#proposer').scrollIntoView({behavior:'smooth'}); } else pendingScroll = 'proposer'; break;
     case 'mtab': S.mtab = v; if($('#mediaMain')){ document.querySelectorAll('[data-act="mtab"]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v===v)); renderMedia(); } break;
@@ -1761,6 +1788,7 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', e => {
   if(e.target.id==='aPerson'){ S.aperson = e.target.value; S.alimit = 40; renderActivites(); return; }
+  if(e.target.id==='pImgFile'){ pickProjectImage(e.target); return; }
   if(e.target.id==='iPhoto'){ const f = e.target.files && e.target.files[0]; e.target.value = ''; if(f) pickPhoto(f); return; }
   const id = e.target.id;
   if(id && e.target.closest('#app form') && !e.target.closest('#fIns')) DIRTY.add(id);

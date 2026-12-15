@@ -134,7 +134,9 @@ function createApp({ db, config = {} }) {
         COALESCE(SUM(d.amount) FILTER (WHERE d.status = 'paye'), 0) AS paye, COUNT(d.id) FILTER (WHERE d.status = 'paye') AS nb
       FROM projects p LEFT JOIN donations d ON d.project_id = p.id GROUP BY p.id ORDER BY p.position, p.created_at`);
     const docs = await db.query(`SELECT d.id, d.project_id, d.user_id, d.titre, d.nom, d.mime, d.taille, d.created_at FROM project_docs d JOIN projects p ON p.id = d.project_id ORDER BY d.created_at`);
-    return rows.map(r => ({ ...r.data, id: r.id, dyn: !!r.submission_id, at: iso(r.created_at), collecte: Number(r.base_collecte) + Number(r.paye), donateurs: Number(r.base_donateurs) + Number(r.nb),
+    const imgs = {};
+    (await db.query('SELECT project_id, updated_at FROM project_images')).forEach(i => { imgs[i.project_id] = new Date(i.updated_at).getTime().toString(36); });
+    return rows.map(r => ({ ...r.data, id: r.id, dyn: !!r.submission_id, at: iso(r.created_at), image: imgs[r.id] || '', collecte: Number(r.base_collecte) + Number(r.paye), donateurs: Number(r.base_donateurs) + Number(r.nb),
       docs: docs.filter(d => d.project_id === r.id).map(fmtDoc) }));
   }
 
@@ -470,6 +472,31 @@ function createApp({ db, config = {} }) {
     await db.query('DELETE FROM project_docs WHERE id = $1', [d.id]);
     if (req.isAdmin && d.user_id !== req.user.id) await db.query('INSERT INTO moderation_log (key, statut, admin_id) VALUES ($1, $2, $3)', ['doc:' + d.id, 'doc_retire', req.user.id]);
     res.json({ ok: true });
+  }));
+  // Image d'illustration du projet : remplacée par le porteur ou un administrateur, visible de tous une fois le projet publié
+  app.put('/api/projets/:pid/image', express.raw({ type: () => true, limit: '3mb' }), wrap(async (req, res) => {
+    const pid = str(req.params.pid, 90);
+    await docTarget(req, pid);
+    if (!Buffer.isBuffer(req.body) || !req.body.length) fail(400, 'Image manquante.');
+    const mime = imageType(req.body);
+    if (!mime) fail(415, 'Ce format n\'est pas accepté. Choisissez une image JPG, PNG ou WebP.');
+    await db.query(`INSERT INTO project_images (project_id, user_id, mime, data, updated_at) VALUES ($1,$2,$3,$4, now())
+      ON CONFLICT (project_id) DO UPDATE SET user_id = EXCLUDED.user_id, mime = EXCLUDED.mime, data = EXCLUDED.data, updated_at = now()`, [pid, req.user.id, mime, req.body]);
+    res.json({ ok: true });
+  }));
+  app.delete('/api/projets/:pid/image', wrap(async (req, res) => {
+    const pid = str(req.params.pid, 90);
+    await docTarget(req, pid);
+    await db.query('DELETE FROM project_images WHERE project_id = $1', [pid]);
+    res.json({ ok: true });
+  }));
+  app.get('/api/projets/:pid/image', wrap(async (req, res) => {
+    const pid = str(req.params.pid, 90);
+    const i = await db.one(`SELECT i.mime, i.data, (SELECT 1 FROM projects p WHERE p.id = i.project_id) AS publie, s.user_id AS porteur
+      FROM project_images i LEFT JOIN submissions s ON 'c-' || s.id = i.project_id WHERE i.project_id = $1`, [pid]);
+    if (!i || !(i.publie || req.isAdmin || (req.user && req.user.id === i.porteur))) fail(404, 'Image introuvable.');
+    res.set({ 'Content-Type': i.mime, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': i.publie ? 'public, max-age=86400' : 'private, no-store' });
+    res.send(Buffer.from(i.data));
   }));
   // Réponse écrite du porteur à une demande de compléments
   app.post('/api/submissions/:id/reponse', json, wrap(async (req, res) => {

@@ -272,3 +272,11 @@ CREATE TABLE IF NOT EXISTS follows (
 CREATE INDEX IF NOT EXISTS follows_followed ON follows(followed_id);
 -- Comptes fictifs de démonstration (supprimables d'un coup depuis l'administration)
 ALTER TABLE users ADD COLUMN IF NOT EXISTS demo BOOLEAN NOT NULL DEFAULT false;
+-- Image d'illustration d'un projet (miniature des cartes et bandeau de la fiche), choisie par le porteur ou l'équipe
+CREATE TABLE IF NOT EXISTS project_images (
+  project_id TEXT PRIMARY KEY,
+  user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  mime TEXT NOT NULL,
+  data BYTEA NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

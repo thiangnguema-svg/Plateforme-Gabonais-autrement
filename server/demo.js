@@ -164,6 +164,7 @@ async function purgeDemo(db) {
   ].map(r => r.k);
   for (const k of keys) { await q('DELETE FROM moderation WHERE key = $1', [k]); await q('DELETE FROM moderation_log WHERE key = $1', [k]); }
   await q(`DELETE FROM projects WHERE submission_id IN (SELECT id FROM submissions WHERE user_id IN (${D}))`);
+  await q(`DELETE FROM project_images WHERE project_id IN (SELECT 'c-' || id FROM submissions WHERE user_id IN (${D}))`);
   await q(`DELETE FROM project_docs WHERE user_id IN (${D}) OR submission_id IN (SELECT id FROM submissions WHERE user_id IN (${D}))`);
   for (const t of ['event_registrations', 'event_joins', 'zoom_participants', 'contributions']) await q(`DELETE FROM ${t} WHERE event_id IN (SELECT id FROM events WHERE user_id IN (${D}))`);
   await q(`DELETE FROM events WHERE user_id IN (${D})`);

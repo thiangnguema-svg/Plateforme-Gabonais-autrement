@@ -489,3 +489,29 @@ test('données de démonstration : création puis suppression complète, sans to
   assert.deepEqual(await counts(), c0);
   assert.ok((await a('GET', '/api/bootstrap')).body.members.some(x => x.nom === 'Vrai Membre'));
 });
+
+test('image d\'illustration d\'un projet : porteur et équipe seulement, visible sur la carte', async () => {
+  const a = client(), p = client(), x = client();
+  if ((await a('POST', '/api/auth/login', { email: 'admin@exemple.ga', password: PWD })).status !== 200) await a('POST', '/api/auth/register', { email: 'admin@exemple.ga', password: PWD });
+  await p('POST', '/api/auth/register', { email: 'i-porteur@exemple.ga', password: PWD });
+  await p('PUT', '/api/profile', { ...PROFILE, nom: 'Inès Porteuse', type: 'porteur' });
+  await x('POST', '/api/auth/register', { email: 'i-autre@exemple.ga', password: PWD });
+  const sub = (await p('POST', '/api/submissions', { titre: 'Jardin scolaire', desc: 'Un potager pour l\'école', montant: 500000 })).body.id;
+  await a('POST', '/api/admin/moderation', { key: 'projet:' + sub, statut: 'approuve' });
+  const pid = 'c-' + sub, jpeg = Buffer.concat([Buffer.from([0xFF, 0xD8, 0xFF, 0xE0]), Buffer.alloc(200)]);
+  const put = (c, id, buf) => c('PUT', `/api/projets/${id}/image`, buf, { 'Content-Type': 'image/jpeg' });
+  assert.equal((await put(x, pid, jpeg)).status, 403);
+  assert.equal((await put(p, pid, Buffer.from('<svg onload="alert(1)"></svg>'))).status, 415);
+  assert.equal((await put(p, pid, jpeg)).status, 200);
+  const proj = (await client()('GET', '/api/bootstrap')).body.projects.find(z => z.id === pid);
+  assert.ok(proj.image);
+  const r = await fetch(base + `/api/projets/${pid}/image?v=${proj.image}`);
+  assert.equal(r.status, 200); assert.equal(r.headers.get('content-type'), 'image/jpeg'); assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
+  // L'équipe peut illustrer un projet existant ; un autre membre ne peut pas retirer l'image
+  assert.equal((await put(a, 'mbolo-savoir', jpeg)).status, 200);
+  assert.equal((await x('DELETE', `/api/projets/${pid}/image`)).status, 403);
+  assert.equal((await p('DELETE', `/api/projets/${pid}/image`)).status, 200);
+  assert.equal((await fetch(base + `/api/projets/${pid}/image`)).status, 404);
+  assert.equal((await client()('GET', '/api/bootstrap')).body.projects.find(z => z.id === pid).image, '');
+  await a('DELETE', '/api/projets/mbolo-savoir/image');
+});
