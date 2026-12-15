@@ -16,10 +16,10 @@ const S = {
   cat:'Tous', prov:'', q:'',
   mprov:'', mq:'', mdispo:'',
   mode:'don', amount:10000,
-  mtab:'Tout',
+  mtab:'Tout', ncat:'',
   contribs:[], evReg:[], news:[], me:null, myContact:null, names:{}, mySubs:[],
   etab:'accueil', mtype:'', rfilter:'', rprojet:'', roleDraft:null, roleDetail:null, espace:null,
-  atype:'tout', aperson:'', alimit:40, adtab:'bord', adfilter:'todo', loginTab:'login'
+  atype:'tout', aperson:'', alimit:40, adtab:'bord', adfilter:'todo', adinbox:'tout', adlimit:15, loginTab:'login'
 };
 const ST = { uid:null, email:'', admin:false, status:'loading' };
 
@@ -290,19 +290,62 @@ function evCard(e){
 }
 
 /* ---------- Projets ---------- */
+/* Barre de navigation interne d'une page (sections) */
+function subnav(items, label){
+  return `<nav class="subnav" aria-label="${esc(label || 'Sur cette page')}"><div class="wrap"><div class="subnav-in">${items.filter(Boolean).map(([id, l, n]) => `<button class="tab" data-act="goto" data-v="${id}" data-sec="${id}">${l}${n ? ` <span class="badge-n">${n}</span>` : ''}</button>`).join('')}</div></div></nav>`;
+}
+function syncSubnav(){
+  const btns = [...document.querySelectorAll('.subnav [data-sec]')]; if(!btns.length) return;
+  const top = (parseInt(getComputedStyle(document.documentElement).getPropertyValue('--hh')) || 70) + 130;
+  let cur = btns[0];
+  btns.forEach(b => { const el = document.getElementById(b.dataset.sec); if(el && el.getBoundingClientRect().top <= top) cur = b; });
+  if((window.innerHeight + window.scrollY) >= document.body.scrollHeight - 4) cur = btns.filter(b => document.getElementById(b.dataset.sec)).pop() || cur;
+  btns.forEach(b => b === cur ? b.setAttribute('aria-current', 'true') : b.removeAttribute('aria-current'));
+  const bar = cur.parentElement; if(bar && (cur.offsetLeft < bar.scrollLeft || cur.offsetLeft + cur.offsetWidth > bar.scrollLeft + bar.clientWidth)) bar.scrollLeft = cur.offsetLeft - 16;
+}
+window.addEventListener('scroll', () => { if(!syncSubnav.t) syncSubnav.t = requestAnimationFrame(() => { syncSubnav.t = 0; syncSubnav(); }); }, {passive:true});
+const setHH = () => { const h = document.querySelector('header.site'); if(h) document.documentElement.style.setProperty('--hh', h.offsetHeight + 'px'); };
+window.addEventListener('resize', setHH); window.addEventListener('load', setHH);
+/* Projet à la une : le dernier projet choisi par la communauté, sinon le premier projet */
+function featured(){
+  const won = SCRUTINS.filter(v => v.gagnant).sort((a,b) => String(b.cloture).localeCompare(String(a.cloture)))[0];
+  return (won && PROJECTS.find(p => p.id === won.gagnant)) || PROJECTS[0];
+}
+const enCours = f => PROJECTS.filter(p => p !== f && (p.statut || p.collecte < p.objectif)).sort((a,b) => String(b.at || '').localeCompare(String(a.at || '')));
+function featCard(f){
+  return `<article class="panel feat">
+    <a class="pimg${f.image ? ' has-img' : ''}" href="#projet-${esc(f.id)}" style="background:var(--${f.tint || 'blue-soft'});color:var(--fg)" aria-label="${esc(f.titre)}">${pimgArt(f,80,1.2)}<span class="pill">${esc(lieu(f))}</span></a>
+    <div class="feat-b">
+      <p class="eyebrow">À la une · ${esc(f.cat)}</p>
+      <h2><a href="#projet-${esc(f.id)}" style="text-decoration:none">${esc(f.titre)}</a></h2>
+      <div class="chips">${choisi(f.id) ? '<span class="chip ok" style="font-weight:700">Choisi par la communauté</span>' : ''}${f.statut ? `<span class="chip yellow" style="font-weight:600">${esc(f.statut)}</span>` : ''}${f.exemple ? '<span class="chip red" style="font-weight:600">Exemple</span>' : ''}</div>
+      <p class="muted">${esc(f.resume || '')}</p>
+      ${bar(pct(f))}
+      <p class="small muted num"><strong style="color:var(--fg)">${fcfa(f.collecte)}</strong> sur ${fcfa(f.objectif)} · ${f.donateurs} donateurs · ${accCount(f)} accompagnateurs</p>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:4px"><a class="btn primary" href="#projet-${esc(f.id)}" data-act="setmode" data-v="don">Faire un don</a><a class="btn" style="background:var(--blue-soft);color:var(--blue-ink)" href="#projet-${esc(f.id)}" data-act="setmode" data-v="acc">Accompagner</a><a class="btn ghost" href="#projet-${esc(f.id)}">Voir le projet</a></div>
+    </div>
+  </article>`;
+}
 function vProjets(){
   const cats = ['Tous', ...new Set(PROJECTS.map(p => p.cat))];
   const propCats = ['Agriculture','Éducation','Emploi des jeunes','Environnement','Santé','Énergie'];
+  const f = featured(), cours = enCours(f).slice(0, 3), votes = votesSection(), live = scLive().length;
   return `<div class="wrap">
-    <div class="page-head"><p class="eyebrow">Projets</p><h1>Projets à soutenir</h1><p class="lead muted">Chaque projet est vérifié avant publication. Soutenez-le par un don, ou proposez vos compétences aux bénéficiaires.</p></div>
-    <div class="panel filters" role="search">
+    <div class="page-head" style="padding-bottom:18px"><p class="eyebrow">Projets</p><h1>Projets à soutenir</h1><p class="lead muted">Chaque projet est vérifié avant publication. Soutenez-le par un don, proposez vos compétences, ou votez pour le prochain projet financé.</p></div>
+  </div>
+  ${subnav([f && ['p-une','À la une'], cours.length && ['p-cours','En cours'], ['p-tous','Tous les projets', 0], votes && ['vote', 'Votes', live], ['proposer','Proposer un projet']], 'Sections de la page Projets')}
+  <div class="wrap">
+    ${f ? `<section id="p-une" class="psec">${featCard(f)}</section>` : ''}
+    ${cours.length ? `<section id="p-cours" class="psec"><div class="sec-h"><h2>Projets en cours</h2><p class="muted">Les derniers projets publiés, en recherche de dons et d'accompagnement.</p></div><div class="grid g3" style="margin-top:16px">${cours.map(pcard).join('')}</div></section>` : ''}
+    <section id="p-tous" class="psec"><div class="sec-h"><h2>Tous les projets</h2><p class="muted">Recherchez par mot-clé, province ou thème.</p></div>
+    <div class="panel filters" role="search" style="margin-top:16px">
       <label class="field" style="flex:2 1 240px">Rechercher<input id="pq" type="search" placeholder="Titre, ville, besoin…" value="${esc(S.q)}"></label>
       <label class="field" style="flex:1 1 180px">Province<select id="pprov"><option value="">Toutes</option>${PROVINCES.map(p => `<option ${S.prov===p.n?'selected':''}>${p.n}</option>`).join('')}</select></label>
     </div>
-    <div id="votesBox">${votesSection()}</div>
     <div class="tabs" style="margin-top:16px" role="group" aria-label="Thème">${cats.map(c => `<button class="tab" data-act="pcat" data-v="${esc(c)}" aria-pressed="${S.cat===c}">${esc(c)}</button>`).join('')}</div>
-    <div id="plist" style="margin-top:24px"></div>
-    <section id="proposer" class="panel" style="margin-block:56px 88px;padding:28px;border-radius:22px">
+    <div id="plist" style="margin-top:20px"></div></section>
+    <div id="votesBox">${votes ? `<div class="sec-h psec" style="padding-bottom:0"><h2>Votes de la communauté</h2><p class="muted">Les membres inscrits choisissent les prochains projets financés.</p></div>` : ''}${votes}</div>
+    <section id="proposer" class="panel psec-box" style="margin-block:56px 88px;padding:28px;border-radius:22px">
       <p class="eyebrow">Vous portez un projet ?</p>
       <h2 style="font-size:30px;margin-top:8px">Proposer un projet</h2>
       <p class="muted" style="margin-top:8px;max-width:62ch">Décrivez votre projet en quelques lignes. L'équipe de modération vous recontacte pour compléter le dossier (budget détaillé, pièces justificatives) avant publication.</p>
@@ -1123,20 +1166,23 @@ function vEvenements(){
   const feat = up[0] || past[0];
   const mine = EVENTS.filter(e => e.uid && e.uid === ST.uid);
   return `<div class="wrap">
-    <div class="page-head"><p class="eyebrow yellow">Événements virtuels</p><h1>Débattre, contribuer, produire ensemble</h1><p class="lead muted">Conférences, ateliers et consultations en ligne. Les contributions des participants sont synthétisées dans un rapport public.</p></div>
-    <div class="split">
+    <div class="page-head" style="padding-bottom:18px"><p class="eyebrow yellow">Événements virtuels</p><h1>Débattre, contribuer, produire ensemble</h1><p class="lead muted">Conférences, ateliers et consultations en ligne. Les contributions des participants sont synthétisées dans un rapport public.</p></div>
+  </div>
+  ${subnav([feat && ['e-une', feat && evState(feat) === 'passe' ? 'Dernier événement' : 'À l\'affiche'], up.length > 1 && ['e-prochains','Prochains', up.length - 1], past.length && feat !== past[0] && ['e-passes','Passés'], ['proposer-ev','Proposer un événement']], 'Sections de la page Événements')}
+  <div class="wrap">
+    <div class="split psec" id="e-une">
       <div class="main">${feat ? evDetail(feat) : '<div class="empty"><strong>Aucun événement programmé pour l\'instant.</strong><p class="muted" style="margin-top:6px">Proposez le premier avec le formulaire ci-dessous.</p></div>'}</div>
       <aside class="side">${evAside(feat)}</aside>
     </div>
-    ${up.length > 1 ? `<section><h2 style="font-size:28px;margin-bottom:20px">Prochains événements</h2><div class="grid g2">${up.slice(1).map(evCard).join('')}</div></section>` : ''}
-    ${past.length && feat !== past[0] ? `<section style="margin-top:40px"><h2 style="font-size:24px;margin-bottom:16px">Événements passés</h2><div class="grid g2">${past.slice(0,6).map(evCard).join('')}</div></section>` : ''}
+    ${up.length > 1 ? `<section id="e-prochains" class="psec"><h2 style="font-size:28px;margin-bottom:20px">Prochains événements</h2><div class="grid g2">${up.slice(1).map(evCard).join('')}</div></section>` : ''}
+    ${past.length && feat !== past[0] ? `<section id="e-passes" class="psec"><h2 style="font-size:24px;margin-bottom:16px">Événements passés</h2><div class="grid g2">${past.slice(0,6).map(evCard).join('')}</div></section>` : ''}
     ${evProposeForm(mine)}
   </div>`;
 }
 function evProposeForm(mine){
   const min = new Date(Date.now() + 2 * 3600000), pad = n => String(n).padStart(2, '0');
   const minStr = `${min.getFullYear()}-${pad(min.getMonth()+1)}-${pad(min.getDate())}T${pad(min.getHours())}:00`;
-  return `<section id="proposer-ev" class="panel" style="margin-block:56px 88px;padding:28px;border-radius:22px">
+  return `<section id="proposer-ev" class="panel psec-box" style="margin-block:56px 88px;padding:28px;border-radius:22px">
       <p class="eyebrow">Vous organisez un événement ?</p>
       <h2 style="font-size:30px;margin-top:8px">Proposer un événement</h2>
       <p class="muted" style="margin-top:8px;max-width:62ch">L'équipe de modération vérifie votre proposition. Une fois validé, l'événement est publié avec sa salle en ligne${CONFIG.zoom ? ' Zoom, créée automatiquement' : ''}, et les membres peuvent s'inscrire.</p>
@@ -1173,26 +1219,33 @@ function renderContribs(){
 
 /* ---------- Médiathèque ---------- */
 function vMediatheque(){
-  const tabs = ['Tout','Vidéos','Podcasts','Articles','Documents','Données','Actualités'];
+  const tabs = [['Tout','Tout'],['Actualités','Actualités'],['Vidéos','Vidéos'],['Podcasts','Podcasts'],['Articles','Articles'],['Documents','Documents'],['Données','Données ouvertes']];
   return `<div class="wrap">
-    <div class="page-head"><p class="eyebrow">Médiathèque &amp; données</p><h1>Savoirs partagés</h1><p class="lead muted">Vidéos, podcasts, documents de référence, données ouvertes et liens d'actualité, proposés par la communauté et vérifiés par la modération.</p></div>
-    <div class="tabs" role="group" aria-label="Type de contenu" style="margin-top:20px">${tabs.map(t => `<button class="tab" data-act="mtab" data-v="${t}" aria-pressed="${S.mtab===t}">${t}</button>`).join('')}</div>
-    <div class="split"><div class="main" id="mediaMain" style="display:flex;flex-direction:column;gap:40px"></div>
+    <div class="page-head" style="padding-bottom:18px"><p class="eyebrow">Médiathèque &amp; actualités</p><h1>Savoirs partagés</h1><p class="lead muted">Actualités partagées par les membres, vidéos, podcasts, documents de référence et données ouvertes, vérifiés par la modération.</p></div>
+  </div>
+  <nav class="subnav" aria-label="Type de contenu"><div class="wrap"><div class="subnav-in">${tabs.map(([k,l]) => `<button class="tab" data-act="mtab" data-v="${k}" aria-pressed="${S.mtab===k}">${l}${k === 'Actualités' && S.news.length ? ` <span class="badge-n">${S.news.length}</span>` : ''}</button>`).join('')}</div></div></nav>
+  <div class="wrap">
+    <div class="split" style="padding-top:28px"><div class="main" id="mediaMain" style="display:flex;flex-direction:column;gap:40px"></div>
       <aside class="side">
-        <div class="panel" style="padding:22px;border-radius:20px">
-          <div style="display:flex;justify-content:space-between;align-items:baseline"><p style="font-family:var(--f-display);font-weight:700;font-size:19px">Fil d'actualité</p><span class="tiny muted">Liens partagés</span></div>
-          <div id="newsList" style="margin-top:8px"></div>
-        </div>
         <form id="fNews" class="panel" style="padding:22px;border-radius:20px;display:flex;flex-direction:column;gap:12px">
-          <p style="font-family:var(--f-display);font-weight:700;font-size:19px">Partager un lien d'actualité</p>
+          <p style="font-family:var(--f-display);font-weight:700;font-size:19px">Partager une actualité</p>
+          <p class="small muted" style="margin-top:-6px">Un article, une annonce ou une étude utile à la communauté.</p>
           <label class="field">Titre<input id="nTitre" required maxlength="200" placeholder="Titre de l'article"></label>
           <label class="field">Adresse du lien<input id="nUrl" type="url" required maxlength="500" placeholder="https://"></label>
           <label class="field">Thème<select id="nCat">${NEWS_CATS.map(c => `<option>${esc(c)}</option>`).join('')}</select></label>
           <button class="btn yellow" type="submit">Partager</button>
         </form>
+        <div class="panel" id="newsCats" style="padding:22px;border-radius:20px"></div>
       </aside>
     </div>
   </div>`;
+}
+function newsCard(n){
+  const link = /^https?:\/\//i.test(n.url || '');
+  return `<article class="panel news"><p class="tiny news-cat">${esc(n.cat)}${n.masque ? ' · <span style="color:#8C1D18">masqué</span>' : ''}</p>
+    ${link ? `<a class="news-t" href="${esc(n.url)}" target="_blank" rel="noopener noreferrer nofollow ugc">${esc(n.titre)}</a>` : `<p class="news-t">${esc(n.titre)}</p>`}
+    <p class="tiny muted">${esc(hostOf(n.url))} · ${esc(when(n.at))}</p>
+    <div class="news-f"><a href="#membre-${esc(n.uid)}" class="tiny" style="display:flex;gap:8px;align-items:center;text-decoration:none">${avatar(authorName(n.uid), hashIdx(n.uid), (MEMBERS.find(m => m.uid === n.uid) || {}).photo)}<span>partagé par <strong>${esc(authorName(n.uid))}</strong></span></a>${(n.uid===ST.uid || ST.admin) ? `<button class="del" data-act="dell" data-v="${esc(n.id)}">Retirer</button>` : ''}</div></article>`;
 }
 function renderMedia(){
   if(!$('#mediaMain')) return;
@@ -1205,10 +1258,14 @@ function renderMedia(){
     <div class="mb"><p style="font-weight:600">${esc(m.titre)}</p><p class="tiny muted">${esc(m.meta)}</p>${m.url ? `<a class="link" href="${esc(m.url)}" target="_blank" rel="noopener noreferrer" style="margin-top:auto">${m.type==='Article'?'Lire':m.type==='Podcast'?'Écouter':'Regarder'} →</a>` : '<span class="tiny muted" style="margin-top:auto">Bientôt en ligne</span>'}</div></article>`).join('')}</div></section>`;
   if(show('Documents')) h += `<section><h2 style="font-size:24px;margin-bottom:14px">Documents de référence</h2><div class="panel tbl"><table><thead><tr><th>Titre</th><th>Format</th><th>Publié par</th><th><span class="sr">Action</span></th></tr></thead><tbody>${DOCS.map(d => `<tr><td style="font-weight:600">${esc(d.titre)}</td><td><span class="fmt">${esc(d.fmt)}</span></td><td class="muted">${esc(d.par)}</td><td>${d.url ? `<a class="link" href="${esc(d.url)}" download>Télécharger</a>` : '<span class="tiny muted">Bientôt</span>'}</td></tr>`).join('')}</tbody></table></div></section>`;
   if(show('Données')) h += `<section><h2 style="font-size:24px;margin-bottom:14px">Données ouvertes</h2><div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(240px,1fr))">${DATA.map(d => `<article class="panel" style="padding:18px;display:flex;flex-direction:column;gap:8px"><div class="chips"><span class="fmt">${esc(d.fmt)}</span><span class="chip" style="font-size:12px">Licence ouverte</span></div><p style="font-weight:700">${esc(d.titre)}</p><p class="small muted">${esc(d.src)}</p><div style="display:flex;gap:14px;margin-top:auto">${d.url ? `<a class="link" style="color:var(--blue)" href="${esc(d.url)}" download>Télécharger</a>` : '<span class="tiny muted">Bientôt disponible</span>'}</div></article>`).join('')}</div></section>`;
-  if(t==='Actualités') h += `<section><h2 style="font-size:24px;margin-bottom:6px">Actualités</h2><p class="muted">Le fil d'actualité partagé par les membres se trouve dans la colonne de droite. Ajoutez un lien avec le formulaire.</p></section>`;
+  const news = S.news.filter(n => !S.ncat || n.cat === S.ncat);
+  const newsSec = (all) => `<section><div style="display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:baseline;margin-bottom:14px"><h2 style="font-size:24px">${all ? 'Actualités' : 'Dernières actualités'}${S.ncat ? ` · ${esc(S.ncat)}` : ''}</h2>${!all && S.news.length > 4 ? `<button class="link" data-act="mtab" data-v="Actualités" style="background:none;border:none;cursor:pointer">Toutes les actualités (${S.news.length}) →</button>` : ''}${S.ncat ? `<button class="link" data-act="ncat" data-v="" style="background:none;border:none;cursor:pointer">Tous les thèmes</button>` : ''}</div>
+    ${news.length ? `<div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(250px,1fr))">${(all ? news : news.slice(0, 4)).map(newsCard).join('')}</div>` : `<div class="empty"><strong>${ST.status==='loading' ? 'Chargement…' : "Aucune actualité pour l'instant."}</strong><p class="muted" style="margin-top:6px">Partagez la première avec le formulaire.</p></div>`}</section>`;
+  if(t==='Actualités') h = newsSec(true);
+  else if(t==='Tout') h = newsSec(false) + h;
   $('#mediaMain').innerHTML = h;
-  $('#newsList').innerHTML = S.news.length ? S.news.map((n,i) => `<div style="padding:14px 0;${i<S.news.length-1?'border-bottom:1px solid var(--line)':''}"><p class="tiny" style="font-weight:700;color:var(--green);text-transform:uppercase;letter-spacing:.06em">${esc(n.cat)}${n.masque ? ' · <span style="color:#8C1D18">masqué</span>' : ''}</p>${/^https?:\/\//i.test(n.url||'')?`<a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer nofollow ugc" style="font-weight:600;display:block;margin-top:2px;overflow-wrap:anywhere">${esc(n.titre)}</a>`:`<p style="font-weight:600;margin-top:2px">${esc(n.titre)}</p>`}<p class="tiny muted" style="margin-top:2px">${esc(hostOf(n.url))} · ${esc(when(n.at))} · partagé par ${esc(authorName(n.uid))}</p>${(n.uid===ST.uid || ST.admin) ? `<button class="del" data-act="dell" data-v="${esc(n.id)}">Retirer</button>` : ''}</div>`).join('')
-    : `<p class="small muted" style="padding-block:12px">${ST.status==='loading' ? 'Chargement…' : "Aucun lien partagé pour l'instant. Ajoutez le premier avec le formulaire ci-dessous."}</p>`;
+  const cc = {}; S.news.forEach(n => cc[n.cat] = (cc[n.cat] || 0) + 1);
+  $('#newsCats').innerHTML = `<p style="font-family:var(--f-display);font-weight:700;font-size:18px">Thèmes de l'actualité</p><div class="chips" style="margin-top:12px">${Object.keys(cc).length ? Object.entries(cc).sort((a,b) => b[1] - a[1]).map(([c,n]) => `<button class="tab" data-act="ncat" data-v="${esc(c)}" aria-pressed="${S.ncat === c}" style="min-height:36px;padding:5px 12px;font-size:14px">${esc(c)} <span class="tiny">${n}</span></button>`).join('') : '<p class="small muted">Les thèmes apparaîtront avec les premières actualités.</p>'}</div>`;
 }
 
 /* ---------- Activités ---------- */
@@ -1365,11 +1422,81 @@ function adminQueues(){
 }
 function vAdmin(){
   if(!ST.admin) return `<div class="wrap page-head" style="padding-bottom:88px"><p class="eyebrow">Administration</p><h1>Accès réservé</h1><p class="lead muted">${ST.status === 'loading' ? 'Vérification de vos droits…' : "Cet espace est réservé aux administrateurs de la plateforme."}</p><a class="btn primary" style="margin-top:20px" href="${ST.uid ? '#accueil' : '#connexion'}">${ST.uid ? "Retour à l'accueil" : 'Se connecter'}</a></div>`;
-  return `<div class="wrap" style="padding-bottom:88px">
-    <div class="page-head"><p class="eyebrow">Administration</p><h1>Validations et approbations</h1><p class="lead muted">Vérifiez les projets proposés, les propositions d'aide, les profils et les contenus publiés par les membres, et suivez les dons. Chaque décision est enregistrée dans le journal et s'applique aussitôt sur le site.</p></div>
-    <div class="tabs" role="group" aria-label="Rubriques d'administration" id="adTabs" style="margin-top:20px"></div>
-    <div id="adBody" style="margin-top:24px"></div>
+  return `<div class="wrap esp" style="padding-bottom:88px">
+    <div class="panel esp-head ad-head" id="adHead"></div>
+    <div class="esp-tabs" role="group" aria-label="Rubriques d'administration" id="adTabs"></div>
+    <div id="adBody" style="margin-top:22px"></div>
   </div>`;
+}
+const adId = k => String(k).replace(/[^a-zA-Z0-9_-]/g, '_');
+const ageJ = iso => { const t = Date.parse(iso); return isNaN(t) ? 0 : Math.floor((Date.now() - t) / 864e5); };
+/* Toutes les tâches en attente, de la plus ancienne à la plus récente */
+function adminTasks(){
+  const Q = adminQueues(), T = Q.todo, out = [];
+  const pname = id => { const p = PROJECTS.find(x => x.id === id); return p ? p.titre : 'un projet retiré'; };
+  T.projets.forEach(x => { const rep = modStatus(x.key) === 'complements';
+    out.push({type:'projets', label:'Projet', key:x.key, at: rep ? [...(x.reponses || []), ...(x.docs || [])].map(r => r.at).sort().pop() : x.at,
+      titre:x.titre, sub:`${rep ? 'Réponse du porteur aux compléments demandés' : 'Nouveau projet proposé'} par ${authorName(x.uid)}${x.montant ? ' · ' + fcfa(x.montant) : ''}`,
+      acts:[['mod','approuve','Approuver et publier','primary']]}); });
+  T.events.forEach(x => out.push({type:'evenements', label:'Événement', key:x.key, at:x.at || x.start, titre:x.titre, sub:`Proposé par ${authorName(x.uid)} · ${evParts(x).jour}`, acts:[['mod','approuve', (ADSTATS && ADSTATS.zoom && ADSTATS.zoom.api) ? 'Publier avec Zoom' : 'Publier','primary']]}));
+  T.aides.forEach(x => out.push({type:'aides', label:"Proposition d'aide", key:x.key, at:x.at, titre:`${authorName(x.uid)} → ${pname(x.projet)}`, sub:`${x.besoin}${x.format ? ' · ' + x.format : ''}`, acts:[['mod','accepte','Accepter','primary'],['mod','decline','Décliner','ghost']]}));
+  T.profils.forEach(x => out.push({type:'profils', label:'Profil', key:x.key, at:x.joined, titre:x.nom, sub:[x.metier, x.ville || x.province, x.pays].filter(Boolean).join(' · '), acts:[['mod','verifie','Vérifier','primary'],['mod','masque','Masquer','ghost']]}));
+  T.contenus.forEach(x => out.push({type:'contenus', label:x.kind === 'contrib' ? 'Commentaire' : 'Lien partagé', key:x.key, at:x.at, titre: x.kind === 'contrib' ? `« ${String(x.txt || '').slice(0, 110)}${String(x.txt || '').length > 110 ? '…' : ''} »` : x.titre, sub:`par ${authorName(x.uid)}${x.kind === 'lien' && x.url ? ' · ' + hostOf(x.url) : ''}`, acts:[['mod','approuve','Valider','primary'],['mod','masque','Masquer','ghost']]}));
+  ((ADSTATS && ADSTATS.roles) || []).filter(r => r.suivi.etat === 'en_retard').forEach(r => out.push({type:'accomp', label:'Accompagnement en retard', key:'role:' + r.id, at:r.suivi.echeance || r.at, titre:`${r.nom} · ${roleLabel(r.role)}`, sub:`sur « ${r.projetTitre} » · rendez-vous de suivi attendu non tenu`, acts:[]}));
+  SCRUTINS.filter(v => v.etat === 'clos' && !v.gagnant).forEach(v => out.push({type:'votes', label:'Vote clos', key:'scrutin:' + v.id, at:v.cloture, titre:v.titre, sub:`${v.participants} votant${v.participants > 1 ? 's' : ''} · désignez le projet retenu`, acts:[]}));
+  ((ADSTATS && ADSTATS.donsListe) || []).filter(d => d.status === 'en_attente' && d.method === 'vir').forEach(d => out.push({type:'dons', label:'Virement', key:'don:' + d.id, at:d.created_at, titre:`${fcfa(d.amount)} pour « ${pname(d.project_id)} »`, sub:`${d.nom || 'Donateur'} · à confirmer dès réception sur le compte`, acts:[['donconfirm', d.id, 'Virement reçu','primary']]}));
+  // Les décisions qui débloquent un porteur ou un donateur passent avant les vérifications courantes
+  const PRIO = {projets:0, evenements:0, dons:0, aides:1, votes:1, accomp:1, profils:2, contenus:2};
+  return out.sort((a,b) => (PRIO[a.type] - PRIO[b.type]) || String(a.at || '').localeCompare(String(b.at || '')));
+}
+const AD_TYPES = [['tout','Tout'],['projets','Projets'],['evenements','Événements'],['aides',"Propositions d'aide"],['profils','Profils'],['contenus','Contenus'],['accomp','Accompagnement'],['votes','Votes'],['dons','Virements']];
+function adTaskRow(t){
+  const j = ageJ(t.at), urgent = j >= 7;
+  return `<li class="task${urgent ? ' late' : ''}">
+    <div class="task-main"><p class="tiny task-meta"><span class="chip task-type">${esc(t.label)}</span> ${t.at ? `<span class="${urgent ? 'late-txt' : 'muted'}">${j >= 1 ? `en attente depuis ${j} jour${j > 1 ? 's' : ''}` : 'aujourd\'hui'}</span>` : ''}</p>
+      <p class="task-title">${esc(t.titre)}</p><p class="small muted">${esc(t.sub)}</p></div>
+    <div class="task-acts">${t.acts.map(([act, v, l, cls]) => act === 'mod' ? `<button class="btn sm ${cls}" data-act="mod" data-k="${esc(t.key)}" data-v="${v}">${l}</button>` : `<button class="btn sm ${cls}" data-act="${act}" data-v="${esc(v)}">${l}</button>`).join('')}
+      <button class="btn sm ghost" data-act="adgo" data-v="${t.type}" data-k="${esc(t.key)}">${t.acts.length ? 'Examiner' : 'Ouvrir'} →</button></div>
+  </li>`;
+}
+function adBord(tasks){
+  const counts = {}; tasks.forEach(t => counts[t.type] = (counts[t.type] || 0) + 1);
+  const f = counts[S.adinbox] || S.adinbox === 'tout' ? S.adinbox : 'tout';
+  const list = tasks.filter(t => f === 'tout' || t.type === f), shown = list.slice(0, S.adlimit || 15);
+  const d = (ADSTATS && ADSTATS.dons) || {payes:0,total:0,demo:0,attente:0}, pay = (ADSTATS && ADSTATS.payments) || {};
+  const rdv = ((ADSTATS && ADSTATS.roles) || []).reduce((n, r) => n + r.suivis.filter(x => x.statut === 'prevu' && Date.parse(x.start) >= Date.now() && Date.parse(x.start) < Date.now() + 7 * 864e5).length, 0);
+  const up = EVENTS.filter(e => e.publie && Date.parse(e.start) >= Date.now() && Date.parse(e.start) < Date.now() + 7 * 864e5);
+  const kpi = (n, l, href, hint) => `<${href ? `a href="${href}"` : 'div'} class="panel stat">${`<b class="num">${n}</b><span>${l}</span>${hint ? `<span class="tiny muted">${hint}</span>` : ''}`}</${href ? 'a' : 'div'}>`;
+  const ok = (on, a, b) => on ? `<span class="chip ok" style="font-weight:600">${a}</span>` : `<span class="chip yellow" style="font-weight:600">${b}</span>`;
+  return `<div class="ad-bord"><div class="esp-stats ad-kpis">
+      ${kpi((ADSTATS && ADSTATS.comptes) || 0, 'comptes créés', '', `${PROFILS.length} profils · ${PROFILS.filter(p => p.visible).length} sur la carte`)}
+      ${kpi(PROJECTS.length, 'projets publiés', '#projets', `${PROJECTS.filter(p => p.dyn).length} proposés par des membres`)}
+      ${kpi(fcfa(d.total), 'collectés', '', `${d.payes} don${d.payes > 1 ? 's' : ''} payé${d.payes > 1 ? 's' : ''}${d.attente ? ` · ${d.attente} en attente` : ''}`)}
+      ${kpi(up.length + rdv, 'rendez-vous cette semaine', '', `${up.length} événement${up.length > 1 ? 's' : ''} · ${rdv} rendez-vous d'accompagnement`)}
+    </div>
+    <div class="ad-grid">
+      <section class="panel inbox" aria-labelledby="inboxH">
+        <div class="inbox-head"><h2 id="inboxH" style="font-size:22px">À traiter ${tasks.length ? `<span class="badge-n">${tasks.length}</span>` : ''}</h2><p class="small muted">Projets, événements et virements d'abord, puis les plus anciennes demandes. Celles qui attendent depuis plus de 7 jours sont signalées en rouge.</p></div>
+        ${tasks.length ? `<div class="tabs inbox-filter" role="group" aria-label="Type de tâche">${AD_TYPES.filter(([k]) => k === 'tout' || counts[k]).map(([k,l]) => `<button class="tab" data-act="adinbox" data-v="${k}" aria-pressed="${f === k}">${l} <span class="tiny">${k === 'tout' ? tasks.length : counts[k]}</span></button>`).join('')}</div>
+        ${['profils','contenus'].includes(f) ? `<div class="notice" style="margin-top:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between"><span class="small">Vous avez relu la liste ? Traitez-la en une fois.</span><button class="btn sm primary" data-act="adbulk" data-v="${f}">${f === 'profils' ? `Vérifier les ${list.length} profils` : `Valider les ${list.length} contenus`}</button></div>` : ''}
+        <ul class="tasks">${shown.map(adTaskRow).join('')}</ul>
+        ${list.length > shown.length ? `<button class="btn ghost" data-act="admore" style="margin:6px auto 0;display:flex">Afficher les ${list.length - shown.length} autres</button>` : ''}
+        <p class="tiny muted" style="margin-top:12px">Pour refuser ou demander des compléments, cliquez sur « Examiner » : une note expliquant la décision est demandée.</p>`
+        : `<div class="allgood" style="margin-top:12px"><strong>Tout est à jour.</strong><p class="small muted">Aucune demande en attente. Les nouveaux projets, événements, profils et contenus apparaîtront ici.</p></div>`}
+      </section>
+      <aside class="ad-side">
+        <div class="panel" style="padding:20px"><p class="ad-h">Dernières décisions</p>
+          <div style="display:flex;flex-direction:column;gap:10px;margin-top:10px">${JOURNAL.length ? JOURNAL.slice(0,5).map(m => `<p class="small"><strong>${esc(authorName(m.admin_id))}</strong> ${ACTION_LABEL[m.statut] || 'a traité'} ${describeKey(m.key)} <span class="tiny muted">· ${esc(when(m.at))}</span></p>`).join('') : "<p class=\"small muted\">Aucune décision pour l'instant.</p>"}</div>
+          <button class="link" data-act="adtab" data-v="journal" style="background:none;border:none;cursor:pointer;padding-left:0;margin-top:8px">Voir tout le journal →</button></div>
+        <div class="panel" style="padding:20px"><p class="ad-h">Services connectés</p>
+          <dl class="kv" style="margin-top:10px">${Object.entries(METHOD_LABEL).map(([k,l]) => `<dt>${l}</dt><dd>${ok(pay[k], 'Actif', 'Mode démo')}</dd>`).join('')}<dt>Zoom (réunions)</dt><dd>${ok(ADSTATS && ADSTATS.zoom && ADSTATS.zoom.api, 'Actif', 'Non connecté')}</dd><dt>Zoom (présences)</dt><dd>${ok(ADSTATS && ADSTATS.zoom && ADSTATS.zoom.webhook, 'Actif', 'Non connecté')}</dd></dl>
+          <p class="tiny muted" style="margin-top:10px">Un service passe en « Actif » dès que ses identifiants sont ajoutés chez l'hébergeur (voir le guide de mise en ligne).</p></div>
+        <div class="panel" style="padding:20px;${ADSTATS && ADSTATS.demo ? 'border:2px solid var(--yellow)' : ''}"><p class="ad-h">Données de démonstration</p>
+          ${ADSTATS && ADSTATS.demo ? `<p class="small" style="margin-top:8px"><strong>${ADSTATS.demo} profils fictifs</strong> sont en ligne avec leurs activités. Ils sont marqués « Fictif » sur le site.</p>
+            <button class="btn danger sm" style="margin-top:12px" data-act="demodel">Supprimer les données de démonstration</button><p class="tiny muted" style="margin-top:8px">Les vrais membres, projets et dons ne sont pas touchés.</p>`
+          : `<p class="small muted" style="margin-top:8px">Une vingtaine de profils fictifs avec des activités, pour voir le site avec de nombreux membres. Supprimables d'un clic.</p><button class="btn primary sm" style="margin-top:12px" data-act="demoadd">Créer les données de démonstration</button>`}</div>
+      </aside>
+    </div></div>`;
 }
 function decisionLine(k){ const m = modOf(k); return m ? `<p class="tiny muted">Décision : <strong style="color:var(--fg)">${esc((STATUTS[m.statut] || [m.statut])[0])}</strong> par ${esc(authorName(m.par))} · ${esc(when(m.at))}${m.note ? ` · « ${esc(m.note)} »` : ''}</p>` : ''; }
 function adActions(k, btns){
@@ -1385,43 +1512,21 @@ function renderAdmin(){
   if(current !== 'admin') return;
   if(!$('#adBody')){ $('#app').innerHTML = vAdmin(); if(!$('#adBody')) return; }
   const notes = {}; document.querySelectorAll('#adBody textarea[id^="note-"]').forEach(t => notes[t.id] = t.value);
-  const Q = adminQueues(), T = Q.todo;
-  const pendingDons = (ADSTATS && ADSTATS.donsListe || []).filter(d => d.status === 'en_attente' && d.method === 'vir').length;
-  const tabs = [['bord','Tableau de bord',0],['projets','Projets soumis',T.projets.length],['aides',"Propositions d'aide",T.aides.length],['profils','Profils',T.profils.length],['contenus','Contenus',T.contenus.length],['evenements','Événements',T.events.length],['votes','Votes',SCRUTINS.filter(s => s.etat === 'clos' && !s.gagnant).length],['accomp','Accompagnement',((ADSTATS && ADSTATS.roles) || []).filter(r => r.suivi.etat === 'en_retard').length],['dons','Dons',pendingDons],['journal','Journal',0]];
-  $('#adTabs').innerHTML = tabs.map(([k,l,n]) => `<button class="tab" data-act="adtab" data-v="${k}" aria-pressed="${S.adtab === k}">${l}${n ? ` <span class="num" style="display:inline-block;min-width:22px;padding:0 6px;border-radius:99px;background:var(--yellow);color:var(--on-yellow);font-size:12px;font-weight:700">${n}</span>` : ''}</button>`).join('');
+  const Q = adminQueues(), T = Q.todo, tasks = adminTasks(), late = tasks.filter(t => ageJ(t.at) >= 7).length;
+  const nb = k => tasks.filter(t => t.type === k).length;
+  const tabs = [['bord','Tableau de bord',tasks.length],['projets','Projets',nb('projets')],['evenements','Événements',nb('evenements')],['aides',"Propositions d'aide",nb('aides')],['profils','Profils',nb('profils')],['contenus','Contenus',nb('contenus')],['accomp','Accompagnement',nb('accomp')],['votes','Votes',nb('votes')],['dons','Dons',nb('dons')],['journal','Journal',0]];
+  const hour = parseInt(new Intl.DateTimeFormat('fr-FR', {timeZone:TZ, hour:'numeric', hourCycle:'h23'}).format(new Date()), 10), nom = S.me && S.me.nom ? S.me.nom.split(' ')[0] : '';
+  $('#adHead').innerHTML = `<div style="min-width:0"><p class="eyebrow">Administration</p><h1 style="font-size:clamp(26px,3.6vw,36px);margin-top:4px">${hour < 18 && hour >= 5 ? 'Bonjour' : 'Bonsoir'}${nom ? ' ' + esc(nom) : ''}</h1>
+      <p class="muted" style="margin-top:6px">${tasks.length ? `<strong style="color:var(--fg)">${tasks.length} tâche${tasks.length > 1 ? 's' : ''} à traiter</strong>${late ? `, dont <strong class="late-txt">${late} en attente depuis plus de 7 jours</strong>` : ''}.` : 'Aucune tâche en attente : tout est à jour.'}</p></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">${tasks.length && S.adtab !== 'bord' ? `<button class="btn primary" data-act="adtab" data-v="bord">Voir les tâches</button>` : ''}<button class="btn ghost" data-act="adtab" data-v="votes">Ouvrir un vote</button><button class="btn ghost" data-act="adtab" data-v="accomp">Attribuer un rôle</button></div>`;
+  $('#adTabs').innerHTML = tabs.map(([k,l,n]) => `<button class="tab" data-act="adtab" data-v="${k}" aria-pressed="${S.adtab === k}">${l}${n ? ` <span class="badge-n">${n}</span>` : ''}</button>`).join('');
   const pick = (all, todo) => S.adfilter === 'todo' ? todo : all;
   let h = '';
-  if(S.adtab === 'bord'){
-    const tile = (n, l, tab, hint) => `<button class="panel" data-act="adtab" data-v="${tab}" style="padding:20px;text-align:left;cursor:pointer;display:flex;flex-direction:column;gap:4px;${n ? 'border:2px solid var(--yellow)' : ''}"><b class="num" style="font-family:var(--f-display);font-size:34px">${n}</b><span style="font-weight:600">${l}</span><span class="tiny muted">${hint}</span></button>`;
-    const d = (ADSTATS && ADSTATS.dons) || {payes:0,total:0,demo:0,attente:0}, pay = (ADSTATS && ADSTATS.payments) || {};
-    h = `<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(210px,1fr))">
-      ${tile(T.projets.length,'projets à valider','projets','à approuver, compléter ou refuser')}
-      ${tile(T.aides.length,"propositions d'aide",'aides','à accepter ou décliner')}
-      ${tile(T.profils.length,'profils à vérifier','profils','vérifier ou masquer de la carte')}
-      ${tile(T.contenus.length,'contenus à relire','contenus','contributions et liens publiés')}
-      ${tile(T.events.length,'événements à valider','evenements','proposés par les membres')}
-      ${tile(((ADSTATS && ADSTATS.roles) || []).filter(r => r.suivi.etat === 'en_retard').length,'accompagnements en retard','accomp','mentors et personnes ressources')}
-    </div>
-    <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr));margin-top:20px">
-      <div class="panel" style="padding:22px"><p style="font-family:var(--f-display);font-weight:700;font-size:18px">État de la plateforme</p>
-        <dl class="kv" style="margin-top:12px"><dt>Comptes créés</dt><dd class="num">${(ADSTATS && ADSTATS.comptes) || 0}</dd><dt>Profils</dt><dd class="num">${PROFILS.length} dont ${PROFILS.filter(p => p.visible).length} sur la carte</dd><dt>Profils vérifiés</dt><dd class="num">${Q.profils.filter(p => modStatus(p.key) === 'verifie').length}</dd><dt>Projets publiés</dt><dd class="num">${PROJECTS.length} dont ${PROJECTS.filter(p => p.dyn).length} proposés par des membres</dd><dt>Dons reçus</dt><dd class="num">${d.payes} · ${fcfa(d.total)}</dd><dt>Dons en attente</dt><dd class="num">${d.attente}</dd><dt>Essais en mode démo</dt><dd class="num">${d.demo}</dd></dl></div>
-      <div class="panel" style="padding:22px"><p style="font-family:var(--f-display);font-weight:700;font-size:18px">Moyens de paiement</p>
-        <dl class="kv" style="margin-top:12px">${Object.entries(METHOD_LABEL).map(([k,l]) => `<dt>${l}</dt><dd>${pay[k] ? '<span class="chip green" style="font-weight:600">Actif</span>' : '<span class="chip yellow" style="font-weight:600">Mode démo</span>'}</dd>`).join('')}</dl>
-        <dl class="kv" style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px"><dt>Zoom (création des réunions)</dt><dd>${ADSTATS && ADSTATS.zoom && ADSTATS.zoom.api ? '<span class="chip green" style="font-weight:600">Actif</span>' : '<span class="chip yellow" style="font-weight:600">Non connecté</span>'}</dd><dt>Zoom (suivi des participants)</dt><dd>${ADSTATS && ADSTATS.zoom && ADSTATS.zoom.webhook ? '<span class="chip green" style="font-weight:600">Actif</span>' : '<span class="chip yellow" style="font-weight:600">Non connecté</span>'}</dd></dl>
-        <p class="tiny muted" style="margin-top:12px">Un moyen de paiement passe en « Actif » dès que les identifiants du prestataire sont ajoutés dans les réglages de l'hébergeur (voir le guide de mise en ligne).</p></div>
-      <div class="panel" style="padding:22px;${ADSTATS && ADSTATS.demo ? 'border:2px solid var(--yellow)' : ''}"><p style="font-family:var(--f-display);font-weight:700;font-size:18px">Données de démonstration</p>
-        ${ADSTATS && ADSTATS.demo ? `<p class="small" style="margin-top:8px"><strong>${ADSTATS.demo} profils fictifs</strong> sont en ligne, avec leurs activités : événements, commentaires, informations, projets, documents, accompagnements, abonnements et un vote. Ils sont marqués « Fictif » sur le site.</p>
-          <button class="btn danger" style="margin-top:12px" data-act="demodel">Supprimer toutes les données de démonstration</button><p class="tiny muted" style="margin-top:8px">Supprime uniquement les comptes fictifs et tout ce qu'ils ont créé. Les vrais membres, projets et dons ne sont pas touchés.</p>`
-        : `<p class="small muted" style="margin-top:8px">Créez une vingtaine de profils fictifs avec des activités, pour voir le site tel qu'il sera avec de nombreux membres. Ils pourront être supprimés d'un clic.</p><button class="btn primary" style="margin-top:12px" data-act="demoadd">Créer les données de démonstration</button>`}</div>
-      <div class="panel" style="padding:22px"><p style="font-family:var(--f-display);font-weight:700;font-size:18px">Dernières décisions</p>
-        <div style="display:flex;flex-direction:column;gap:10px;margin-top:12px">${JOURNAL.length ? JOURNAL.slice(0,6).map(m => `<p class="small"><strong>${esc(authorName(m.admin_id))}</strong> ${ACTION_LABEL[m.statut] || 'a traité'} ${describeKey(m.key)} <span class="tiny muted">· ${esc(when(m.at))}</span></p>`).join('') : "<p class=\"small muted\">Aucune décision pour l'instant.</p>"}</div>
-        <button class="link" data-act="adtab" data-v="journal" style="background:none;border:none;cursor:pointer;padding-left:0;margin-top:8px">Voir tout le journal →</button></div>
-    </div>`;
-  }
+  if(S.adtab === 'bord') h = adBord(tasks);
   if(S.adtab === 'projets'){
     const list = pick(Q.subs, T.projets);
     h = adFilterBar(T.projets.length, Q.subs.length) + (list.length ? `<div style="display:flex;flex-direction:column;gap:14px">${list.map(s => { const c = CONTACTS[s.uid] || {};
-      return `<article class="panel adcard"><div style="display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:flex-start"><div style="min-width:0"><p class="eyebrow">${esc(s.cat)} · ${esc(s.prov)}</p><h3 style="font-size:21px;margin-top:4px">${esc(s.titre)}</h3></div>${statutChip(s.key)}</div>
+      return `<article class="panel adcard" id="ad-${adId(s.key)}"><div style="display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:flex-start"><div style="min-width:0"><p class="eyebrow">${esc(s.cat)} · ${esc(s.prov)}</p><h3 style="font-size:21px;margin-top:4px">${esc(s.titre)}</h3></div>${statutChip(s.key)}</div>
         <dl class="kv"><dt>Porteur</dt><dd>${esc(authorName(s.uid))}${c.email ? ` · <span style="user-select:all">${esc(c.email)}</span>` : ''}${c.tel ? ` · ${esc(c.tel)}` : ''}</dd><dt>Montant recherché</dt><dd class="num">${s.montant ? fcfa(s.montant) : 'non précisé'}</dd><dt>Compétences recherchées</dt><dd>${(s.skills || []).length ? s.skills.map(x => `<span class="chip blue">${esc(x)}</span>`).join(' ') : '—'}</dd><dt>Envoyé</dt><dd>${esc(when(s.at))}</dd></dl>
         <p style="white-space:pre-line;overflow-wrap:anywhere;background:var(--surface-2);border-radius:10px;padding:12px">${esc(s.desc)}</p>
         ${(s.reponses || []).map(r => `<p style="white-space:pre-line;overflow-wrap:anywhere;border-left:4px solid var(--yellow);background:var(--yellow-soft);border-radius:10px;padding:12px"><span class="tiny muted" style="display:block;margin-bottom:4px">Réponse du porteur · ${esc(when(r.at))}</span>${esc(r.texte)}</p>`).join('')}
@@ -1433,7 +1538,7 @@ function renderAdmin(){
   if(S.adtab === 'aides'){
     const list = pick(Q.aides, T.aides);
     h = adFilterBar(T.aides.length, Q.aides.length) + (list.length ? `<div style="display:flex;flex-direction:column;gap:14px">${list.map(a => { const p = PROJECTS.find(x => x.id === a.projet), m = PROFILS.find(x => x.uid === a.uid), c = CONTACTS[a.uid] || {}, msg = PROPS[a.id];
-      return `<article class="panel adcard"><div style="display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center"><div style="display:flex;gap:12px;align-items:center;min-width:0">${avatar(authorName(a.uid), hashIdx(a.uid), m && m.photo, 'lg')}<div style="min-width:0"><p style="font-weight:700">${esc(authorName(a.uid))}</p><p class="small muted">propose d'accompagner ${p ? `<a href="#projet-${esc(p.id)}">${esc(p.titre)}</a>` : 'un projet retiré'}</p></div></div>${statutChip(a.key)}</div>
+      return `<article class="panel adcard" id="ad-${adId(a.key)}"><div style="display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center"><div style="display:flex;gap:12px;align-items:center;min-width:0">${avatar(authorName(a.uid), hashIdx(a.uid), m && m.photo, 'lg')}<div style="min-width:0"><p style="font-weight:700">${esc(authorName(a.uid))}</p><p class="small muted">propose d'accompagner ${p ? `<a href="#projet-${esc(p.id)}">${esc(p.titre)}</a>` : 'un projet retiré'}</p></div></div>${statutChip(a.key)}</div>
         <dl class="kv"><dt>Besoin</dt><dd>${esc(a.besoin)}</dd><dt>Format</dt><dd>${esc(a.format || '—')}</dd><dt>Disponibilité</dt><dd>${esc(a.dispo || '—')}</dd><dt>Compétences</dt><dd>${m && m.skills.length ? m.skills.map(x => esc(x)).join(', ') : '—'}</dd><dt>Contact</dt><dd>${c.email ? `<span style="user-select:all">${esc(c.email)}</span>` : '—'}${c.tel ? ' · ' + esc(c.tel) : ''}</dd><dt>Reçue</dt><dd>${esc(when(a.at))}</dd></dl>
         ${msg ? `<p style="white-space:pre-line;overflow-wrap:anywhere;background:var(--surface-2);border-radius:10px;padding:12px"><span class="tiny muted" style="display:block;margin-bottom:4px">Message au porteur</span>${esc(msg)}</p>` : ''}
         ${decisionLine(a.key)}
@@ -1444,7 +1549,7 @@ function renderAdmin(){
   if(S.adtab === 'profils'){
     const list = pick(Q.profils, T.profils);
     h = adFilterBar(T.profils.length, Q.profils.length) + (list.length ? `<div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:14px">${list.map((m,i) => { const c = CONTACTS[m.uid] || {};
-      return `<article class="panel adcard"><div style="display:flex;gap:12px;align-items:center;justify-content:space-between"><div style="display:flex;gap:12px;align-items:center;min-width:0">${avatar(m.nom, i, m.photo, 'lg')}<div style="min-width:0"><p style="font-weight:700">${esc(m.nom)}</p><p class="small muted">${esc(m.metier)}${m.visible ? '' : ' · hors carte'}</p></div></div>${statutChip(m.key, 'À vérifier')}</div>
+      return `<article class="panel adcard" id="ad-${adId(m.key)}"><div style="display:flex;gap:12px;align-items:center;justify-content:space-between"><div style="display:flex;gap:12px;align-items:center;min-width:0">${avatar(m.nom, i, m.photo, 'lg')}<div style="min-width:0"><p style="font-weight:700">${esc(m.nom)}</p><p class="small muted">${esc(m.metier)}${m.visible ? '' : ' · hors carte'}</p></div></div>${statutChip(m.key, 'À vérifier')}</div>
         <dl class="kv"><dt>Lieu</dt><dd>${esc([c.quartier, m.ville, m.province, m.pays].filter(Boolean).join(', '))}</dd><dt>Compétences</dt><dd>${m.skills.map(x => esc(x)).join(', ') || '—'}</dd><dt>E-mail</dt><dd>${c.email ? `<span style="user-select:all">${esc(c.email)}</span>` : '—'}</dd><dt>Téléphone</dt><dd>${esc(c.tel || '—')}</dd><dt>Point GPS</dt><dd>${gpsLink(c.gps)}</dd><dt>Inscrit</dt><dd>${esc(when(m.joined))}</dd></dl>
         ${decisionLine(m.key)}
         ${adActions(m.key, [['verifie','Marquer comme vérifié','primary'],['masque','Masquer de la carte','ghost']])}</article>`; }).join('')}</div>`
@@ -1453,7 +1558,7 @@ function renderAdmin(){
   if(S.adtab === 'contenus'){
     const list = pick(Q.contenus, T.contenus);
     h = adFilterBar(T.contenus.length, Q.contenus.length) + (list.length ? `<div style="display:flex;flex-direction:column;gap:14px">${list.map(x => { const m = PROFILS.find(y => y.uid === x.uid);
-      return `<article class="panel adcard"><div style="display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center"><div style="display:flex;gap:12px;align-items:center;min-width:0">${avatar(authorName(x.uid), hashIdx(x.uid), m && m.photo)}<div style="min-width:0"><p style="font-weight:700">${esc(authorName(x.uid))}</p><p class="tiny muted">${x.kind === 'contrib' ? `Contribution · ${esc(x.type)}` : `Lien partagé · ${esc(x.cat)}`} · ${esc(when(x.at))}</p></div></div>${statutChip(x.key, 'À relire')}</div>
+      return `<article class="panel adcard" id="ad-${adId(x.key)}"><div style="display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center"><div style="display:flex;gap:12px;align-items:center;min-width:0">${avatar(authorName(x.uid), hashIdx(x.uid), m && m.photo)}<div style="min-width:0"><p style="font-weight:700">${esc(authorName(x.uid))}</p><p class="tiny muted">${x.kind === 'contrib' ? `Contribution · ${esc(x.type)}` : `Lien partagé · ${esc(x.cat)}`} · ${esc(when(x.at))}</p></div></div>${statutChip(x.key, 'À relire')}</div>
         ${x.kind === 'contrib' ? `<p style="white-space:pre-line;overflow-wrap:anywhere;background:var(--surface-2);border-radius:10px;padding:12px">${esc(x.txt)}</p>` : `<p style="overflow-wrap:anywhere;background:var(--surface-2);border-radius:10px;padding:12px"><strong>${esc(x.titre)}</strong><br>${/^https?:\/\//i.test(x.url || '') ? `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer nofollow">${esc(x.url)}</a>` : esc(x.url || '')}</p>`}
         ${decisionLine(x.key)}
         ${adActions(x.key, [['approuve','Valider','primary'],['masque','Masquer','ghost']])}</article>`; }).join('')}</div>`
@@ -1463,7 +1568,7 @@ function renderAdmin(){
     const list = pick(Q.events, T.events), st = (ADSTATS && ADSTATS.evStats) || {}, z = (ADSTATS && ADSTATS.zoom) || {};
     const pubs = EVENTS.filter(e => e.publie).sort((a,b) => String(b.start).localeCompare(String(a.start)));
     h = `<h2 style="font-size:22px;margin-bottom:12px">Propositions des membres</h2>` + adFilterBar(T.events.length, Q.events.length) + (list.length ? `<div style="display:flex;flex-direction:column;gap:14px">${list.map(e => { const c = CONTACTS[e.uid] || {}, d = evParts(e);
-      return `<article class="panel adcard"><div style="display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:flex-start"><div style="min-width:0"><p class="eyebrow">${esc(e.type)} · ${esc(d.jour)} · ${esc(d.h)} – ${esc(d.fin)}</p><h3 style="font-size:21px;margin-top:4px"><a href="#evenement-${esc(e.id)}" style="text-decoration:none">${esc(e.titre)}</a></h3></div>${statutChip(e.key)}</div>
+      return `<article class="panel adcard" id="ad-${adId(e.key)}"><div style="display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:flex-start"><div style="min-width:0"><p class="eyebrow">${esc(e.type)} · ${esc(d.jour)} · ${esc(d.h)} – ${esc(d.fin)}</p><h3 style="font-size:21px;margin-top:4px"><a href="#evenement-${esc(e.id)}" style="text-decoration:none">${esc(e.titre)}</a></h3></div>${statutChip(e.key)}</div>
         <dl class="kv"><dt>Proposé par</dt><dd>${esc(authorName(e.uid))}${c.email ? ` · <span style="user-select:all">${esc(c.email)}</span>` : ''}${c.tel ? ` · ${esc(c.tel)}` : ''}</dd><dt>Intervenants</dt><dd>${esc(e.intervenants || '—')}</dd><dt>Durée</dt><dd>${e.duree} min</dd></dl>
         <p style="white-space:pre-line;overflow-wrap:anywhere;background:var(--surface-2);border-radius:10px;padding:12px">${esc(e.desc)}</p>
         ${decisionLine(e.key)}
@@ -1618,6 +1723,7 @@ function setChrome(){
   if(!CONFIG.paymentLive) msgs.push('les dons sont en mode démonstration');
   demo.textContent = msgs.join(' · '); demo.hidden = !msgs.length;
   $('#navAdmin').hidden = !ST.admin;
+  if(ST.admin && ADSTATS){ const n = adminTasks().length; $('#navAdmin').innerHTML = `Admin${n ? ` <span class="badge-n" aria-label="${n} tâches à traiter">${n}</span>` : ''}`; }
   $('#hLogin').hidden = !!ST.uid;
   $('#hJoin').textContent = ST.uid ? 'Mon espace' : 'Rejoindre';
   $('#hJoin').setAttribute('href', ST.uid ? '#compte' : '#inscription');
@@ -1644,7 +1750,7 @@ function refreshAll(){
   if(h.startsWith('membre-') && !typing){ const y = window.scrollY; route(true); window.scrollTo(0, y); }
   if(h === 'accueil' || h === 'compte'){}
   if(h === 'admin' && !typing) preserve(renderAdmin);
-  if(h === 'projets'){ if($('#votesBox')) $('#votesBox').innerHTML = votesSection(); renderPList(); if(!typing) preserve(renderMySubs); }
+  if(h === 'projets'){ if($('#votesBox')){ const v = votesSection(); $('#votesBox').innerHTML = (v ? `<div class="sec-h psec" style="padding-bottom:0"><h2>Votes de la communauté</h2><p class="muted">Les membres inscrits choisissent les prochains projets financés.</p></div>` : '') + v; } renderPList(); if(!typing) preserve(renderMySubs); }
   if(h.startsWith('projet-')){
     const p = PROJECTS.find(x => x.id === h.slice(7));
     if(!$('#fundBox')){ if(!typing) route(true); }
@@ -1678,6 +1784,7 @@ function route(keepScroll){
   if(h === 'mediatheque') renderMedia();
   if(h === 'activites') renderActivites();
   if(h === 'admin') renderAdmin();
+  setHH(); syncSubnav();
   if(h.startsWith('don-')) renderDon(h.slice(4));
   if(h.startsWith('projet-')) updatePayFields();
   const p = (h.startsWith('projet-') && PROJECTS.find(x => x.id === h.slice(7))) || (h.startsWith('evenement-') && EVENTS.find(x => x.id === h.slice(10))) || (h.startsWith('membre-') && (({nom}) => ({titre:nom}))(MEMBERS.find(x => x.uid === h.slice(7)) || {nom:'Membre'}));
@@ -1720,6 +1827,7 @@ document.addEventListener('click', e => {
     case 'pimgdel': if(confirmInline('pimg' + v, 'Cliquez une seconde fois pour retirer l\'image du projet.')) act(() => api('DELETE', `/api/projets/${encodeURIComponent(v)}/image`), 'Image retirée.'); break;
     case 'docdel': if(confirmInline('doc' + v, 'Cliquez une seconde fois pour retirer ce document.')) act(() => api('DELETE', '/api/documents/' + encodeURIComponent(v)), 'Document retiré.'); break;
     case 'propose': if(location.hash==='#projets'){ e.preventDefault(); $('#proposer').scrollIntoView({behavior:'smooth'}); } else pendingScroll = 'proposer'; break;
+    case 'ncat': S.ncat = v; if(v) S.mtab = 'Actualités'; document.querySelectorAll('[data-act="mtab"]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v===S.mtab)); renderMedia(); break;
     case 'mtab': S.mtab = v; if($('#mediaMain')){ document.querySelectorAll('[data-act="mtab"]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v===v)); renderMedia(); } break;
     case 'vote': {
       if(!writable()) break;
@@ -1732,6 +1840,11 @@ document.addEventListener('click', e => {
     case 'delme': removeProfile(); break;
     case 'donconfirm': if(confirmInline('d' + v, 'Cliquez une seconde fois pour confirmer la réception du virement.')) act(() => api('POST', `/api/admin/donations/${encodeURIComponent(v)}/confirm`), 'Virement confirmé : il est compté dans la collecte.'); break;
     case 'adtab': S.adtab = v; renderAdmin(); window.scrollTo(0, 0); break;
+    case 'adinbox': S.adinbox = v; S.adlimit = 15; renderAdmin(); break;
+    case 'adbulk': { const st = v === 'profils' ? 'verifie' : 'approuve', keys = adminTasks().filter(x => x.type === v).map(x => x.key);
+      if(confirmInline('bulk' + v, `Cliquez une seconde fois pour ${v === 'profils' ? 'vérifier' : 'valider'} les ${keys.length} éléments.`)) act(async () => { for(const k of keys) await api('POST', '/api/admin/moderation', { key:k, statut:st, note:'' }); }, `${keys.length} éléments traités.`); break; }
+    case 'admore': S.adlimit = (S.adlimit || 15) + 30; renderAdmin(); break;
+    case 'adgo': { S.adtab = v; S.adfilter = 'todo'; renderAdmin(); const el = document.getElementById('ad-' + adId(t.dataset.k)); if(el){ el.scrollIntoView({behavior:'smooth', block:'start'}); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 2200); } else window.scrollTo(0, 0); break; }
     case 'adfilter': S.adfilter = v; renderAdmin(); break;
     case 'mod': decide(t.dataset.k, v); break;
     case 'modundo': undoDecision(t.dataset.k); break;
