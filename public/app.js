@@ -114,14 +114,16 @@ function pcard(p){
 function countBy(){ const c = {}; MEMBERS.forEach(m => c[m.province] = (c[m.province]||0) + 1); return c; }
 function mapHTML(selected, interactive){
   const c = countBy(); const max = Math.max(1, ...PROVINCES.map(p => c[p.n]||0));
-  return `<div class="map" ${interactive ? 'role="group" aria-label="Carte schématique des provinces : choisir une province"' : 'role="img" aria-label="Carte schématique des 9 provinces avec le nombre de membres"'}>
-    ${PROVINCES.map(p => { const n = c[p.n]||0; const lvl = n === 0 ? 1 : Math.max(1, Math.ceil(n / max * 5));
-      const st = `grid-column:${p.c};grid-row:${p.r};background:var(--m${lvl});color:var(--m${lvl}t)`;
-      return interactive
-        ? `<button class="prov" style="${st}" data-act="mprov" data-v="${p.n}" aria-pressed="${selected===p.n}"><span>${p.n}</span><b>${n}</b></button>`
-        : `<div class="prov" style="${st};cursor:default"><span>${p.n}</span><b>${n}</b></div>`; }).join('')}
-  </div>
-  <div class="legend"><span>Moins</span><i style="background:var(--m1)"></i><i style="background:var(--m2)"></i><i style="background:var(--m3)"></i><i style="background:var(--m4)"></i><i style="background:var(--m5)"></i><span>Plus de membres</span></div>`;
+  const M = typeof GABON_MAP !== 'undefined' ? GABON_MAP : null;
+  const legend = `<div class="legend"><span>Moins</span><i style="background:var(--m1)"></i><i style="background:var(--m2)"></i><i style="background:var(--m3)"></i><i style="background:var(--m4)"></i><i style="background:var(--m5)"></i><span>Plus de membres</span></div>`;
+  if(!M) return legend;
+  const lvl = n => n === 0 ? 1 : Math.max(2, Math.ceil(n / max * 5));
+  const shapes = M.p.map(p => { const n = c[p.n]||0, l = lvl(n), sel = selected === p.n;
+    const attrs = interactive ? `role="button" tabindex="0" data-act="mprov" data-v="${esc(p.n)}" aria-pressed="${sel}" aria-label="${esc(p.n)} : ${n} membre${n > 1 ? 's' : ''}"` : '';
+    return `<g class="gprov${sel ? ' sel' : ''}${interactive ? ' click' : ''}" ${attrs}><title>${esc(p.n)} · ${n} membre${n > 1 ? 's' : ''}</title><path d="${p.d}" fill="var(--m${l})" fill-rule="evenodd"/></g>`; }).join('');
+  const labels = M.p.map(p => { const n = c[p.n]||0, sm = p.n === 'Estuaire';
+    return `<g class="glabel" transform="translate(${p.x} ${p.y})"><circle r="${n > 99 ? 20 : 16}" class="gcount${selected === p.n ? ' sel' : ''}"/><text class="gnum" dy="6">${n}</text><text class="gname" dy="${sm ? -24 : 34}">${esc(p.n)}</text></g>`; }).join('');
+  return `<figure class="gmap" style="margin:0"><svg viewBox="0 0 ${M.w} ${M.h}" ${interactive ? 'role="group" aria-label="Carte du Gabon : choisir une province pour filtrer les membres"' : 'role="img" aria-label="Carte du Gabon avec le nombre de membres par province"'}>${shapes}<g class="gcity" transform="translate(83 201)"><path d="M0 -7L2 -2 7 -2 3 1 4.5 6 0 3 -4.5 6 -3 1 -7 -2 -2 -2Z"/><text x="-10" y="4" text-anchor="end">Libreville</text></g>${labels}</svg></figure>${legend}`;
 }
 function topSkills(n){ const c = {}; MEMBERS.forEach(m => (m.skills || []).forEach(s => c[s] = (c[s]||0) + 1)); return Object.entries(c).sort((a,b) => b[1]-a[1] || a[0].localeCompare(b[0])).slice(0,n); }
 function authorName(uid){
@@ -422,32 +424,47 @@ function vProjet(id){
 
 /* ---------- Réseau de compétences ---------- */
 function vCompetences(){
-  const skills = topSkills(6); const max = skills.length ? skills[0][1] : 1;
   return `<div class="wrap">
-    <div class="page-head"><p class="eyebrow blue">Réseau de compétences</p><h1>La carte des talents de la communauté</h1><p class="lead muted">Trouvez un accompagnateur, un intervenant ou un partenaire selon sa compétence et sa province. Seuls les membres qui l'ont accepté apparaissent.</p></div>
+    <div class="page-head"><p class="eyebrow blue">Réseau de compétences</p><h1>La carte des talents de la communauté</h1><p class="lead muted">Trouvez un accompagnateur, un intervenant ou un partenaire selon sa compétence et sa province. Touchez une province sur la carte pour voir ses membres. Seuls les membres qui l'ont accepté apparaissent.</p></div>
     <div class="panel filters" role="search">
       <label class="field" style="flex:2 1 240px">Compétence ou métier<input id="mq" type="search" placeholder="ex. comptabilité, agronomie" value="${esc(S.mq)}"></label>
       <label class="field" style="flex:1 1 170px">Province<select id="mprov"><option value="">Toutes</option>${PROVINCES.map(p => `<option ${S.mprov===p.n?'selected':''}>${p.n}</option>`).join('')}<option ${S.mprov==='Diaspora'?'selected':''}>Diaspora</option></select></label>
       <label class="field" style="flex:1 1 170px">Profil<select id="mtype"><option value="">Tous les profils</option><option value="accompagnateur" ${S.mtype==='accompagnateur'?'selected':''}>Accompagnateurs</option><option value="porteur" ${S.mtype==='porteur'?'selected':''}>Porteurs de projet et bénéficiaires</option></select></label>
       <label class="field" style="flex:1 1 170px">Disponible pour<select id="mdispo"><option value="">Tout type</option>${Object.entries(DISPO).map(([k,v]) => `<option value="${k}" ${S.mdispo===k?'selected':''}>${v}</option>`).join('')}</select></label>
     </div>
-    <div class="split">
-      <section class="side" style="flex:1 1 400px">
-        <div class="panel" style="padding:24px;border-radius:20px">
-          <div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap"><h2 style="font-size:21px">Membres par province</h2><span class="tiny muted">Touchez une province pour filtrer</span></div>
-          <div id="mapBox" style="margin-top:16px"></div>
-          <button class="opt" data-act="mprov" data-v="Diaspora" aria-pressed="${S.mprov==='Diaspora'}" style="width:100%;margin-top:14px;justify-content:space-between;border-style:dashed" id="diasBtn"><strong>Diaspora</strong><span class="small muted num" id="diasN"></span></button>
-          <h3 style="font-size:17px;margin-top:26px">Compétences les plus représentées</h3>
-          <div style="display:flex;flex-direction:column;gap:10px;margin-top:12px">${skills.length ? '' : "<p class=\"small muted\">Aucune compétence déclarée pour l'instant.</p>"}${skills.map(([s,n]) => `<div><div style="display:flex;justify-content:space-between" class="small"><span>${esc(s)}</span><span class="muted num">${n}</span></div><div style="margin-top:4px">${bar(Math.round(n/max*100),'blue')}</div></div>`).join('')}</div>
-        </div>
-      </section>
-      <section class="main">
-        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap"><h2 style="font-size:21px" id="mTitle">Profils</h2><span class="small muted num" id="mCount"></span></div>
-        <div id="mlist" style="margin-top:16px"></div>
-        <div class="band" style="margin-top:20px;padding:24px;border-radius:18px"><p style="flex:1 1 300px">Vous avez une compétence utile ? <span style="color:var(--ink-band-muted)">Ajoutez votre profil pour apparaître sur la carte.</span></p><a class="btn yellow" href="#inscription">${S.me ? 'Modifier mon profil' : 'Ajouter mon profil'}</a></div>
-      </section>
-    </div>
+    <section class="panel mapwrap">
+      <div class="mapcol"><div id="mapBox"></div></div>
+      <div class="mapside">
+        <div id="provInfo"></div>
+        <button class="opt dias" data-act="mprov" data-v="Diaspora" aria-pressed="${S.mprov==='Diaspora'}" id="diasBtn"><span style="display:flex;gap:12px;align-items:center">${ico('wave',22,1.8)}<span><strong style="display:block">Diaspora</strong><span class="small muted" id="diasN"></span></span></span><b class="num" id="diasC" style="font-family:var(--f-display);font-size:24px"></b></button>
+        <div id="skillBox"></div>
+      </div>
+    </section>
+    <section style="margin-top:32px">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap"><h2 style="font-size:24px" id="mTitle">Profils</h2><span class="small muted num" id="mCount"></span></div>
+      <div id="mlist" style="margin-top:16px"></div>
+      <div class="band" style="margin-block:28px 88px;padding:24px;border-radius:18px"><p style="flex:1 1 300px">Vous avez une compétence utile ? <span style="color:var(--ink-band-muted)">Ajoutez votre profil pour apparaître sur la carte.</span></p><a class="btn yellow" href="#inscription">${S.me ? 'Modifier mon profil' : 'Ajouter mon profil'}</a></div>
+    </section>
   </div>`;
+}
+function provInfoHTML(){
+  const c = countBy(), total = MEMBERS.length, dias = c.Diaspora || 0, covered = PROVINCES.filter(p => c[p.n]).length;
+  if(!S.mprov) return `<p class="eyebrow">Toute la communauté</p><p style="font-family:var(--f-display);font-size:44px;font-weight:700;line-height:1.05;margin-top:6px" class="num">${total}</p><p class="muted">membre${total > 1 ? 's' : ''} sur la carte</p>
+    <dl class="kv" style="margin-top:14px"><dt>Provinces représentées</dt><dd class="num">${covered} sur 9</dd><dt>Au Gabon</dt><dd class="num">${total - dias}</dd><dt>Dans la diaspora</dt><dd class="num">${dias}</dd></dl>`;
+  const n = c[S.mprov] || 0, ms = MEMBERS.filter(m => m.province === S.mprov);
+  const acc = ms.filter(m => m.type === 'accompagnateur' || m.type === 'les_deux').length, por = ms.filter(m => m.type === 'porteur' || m.type === 'les_deux').length;
+  const villes = [...new Set(ms.map(m => m.ville).filter(Boolean))].slice(0, 6);
+  return `<p class="eyebrow">${S.mprov === 'Diaspora' ? 'Hors du Gabon' : 'Province'}</p><p style="font-family:var(--f-display);font-size:30px;font-weight:700;line-height:1.1;margin-top:6px">${esc(S.mprov)}</p>
+    <p class="muted" style="margin-top:4px"><strong class="num" style="color:var(--fg)">${n}</strong> membre${n > 1 ? 's' : ''}</p>
+    <dl class="kv" style="margin-top:12px"><dt>Accompagnateurs</dt><dd class="num">${acc}</dd><dt>Porteurs de projet</dt><dd class="num">${por}</dd>${villes.length ? `<dt>${S.mprov === 'Diaspora' ? 'Villes' : 'Villes'}</dt><dd>${villes.map(esc).join(', ')}</dd>` : ''}</dl>
+    <button class="link" data-act="mprov" data-v="${esc(S.mprov)}" style="background:none;border:none;cursor:pointer;padding:0;margin-top:10px">Voir tout le pays</button>`;
+}
+function skillsHTML(){
+  const pool = S.mprov ? MEMBERS.filter(m => m.province === S.mprov) : MEMBERS;
+  const c = {}; pool.forEach(m => (m.skills || []).forEach(s => c[s] = (c[s]||0) + 1));
+  const skills = Object.entries(c).sort((a,b) => b[1]-a[1] || a[0].localeCompare(b[0])).slice(0, 6), max = skills.length ? skills[0][1] : 1;
+  return `<h3 style="font-size:17px">Compétences les plus représentées${S.mprov ? '' : ''}</h3>
+    <div style="display:flex;flex-direction:column;gap:10px;margin-top:12px">${skills.length ? skills.map(([s,n]) => `<button data-act="mskill" data-v="${esc(s)}" style="background:none;border:none;padding:0;text-align:left;cursor:pointer;font:inherit;color:inherit"><div style="display:flex;justify-content:space-between" class="small"><span>${esc(s)}</span><span class="muted num">${n}</span></div><div style="margin-top:4px">${bar(Math.round(n/max*100),'blue')}</div></button>`).join('') : '<p class="small muted">Aucune compétence déclarée ici pour l\'instant.</p>'}</div>`;
 }
 function contactBlock(m){
   const c = ST.admin ? (CONTACTS[m.uid] || {}) : {};
@@ -470,7 +487,9 @@ function renderMembers(){
     (!q || [m.nom,m.metier,m.ville,...m.skills].join(' ').toLowerCase().includes(q)));
   $('#mapBox').innerHTML = mapHTML(S.mprov, true);
   $('#diasBtn').setAttribute('aria-pressed', S.mprov==='Diaspora');
-  $('#diasN').textContent = MEMBERS.filter(m=>m.province==='Diaspora').length + ' membres hors du Gabon';
+  const nd = MEMBERS.filter(m=>m.province==='Diaspora').length;
+  $('#diasN').textContent = 'membres vivant hors du Gabon'; $('#diasC').textContent = nd;
+  $('#provInfo').innerHTML = provInfoHTML(); $('#skillBox').innerHTML = skillsHTML();
   $('#mTitle').textContent = 'Profils · ' + (S.mprov || 'tout le pays');
   $('#mCount').textContent = list.length + ' résultat' + (list.length>1?'s':'');
   $('#mlist').innerHTML = list.length ? `<div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(280px,1fr))">${list.map((m,i) => `
@@ -1522,6 +1541,7 @@ document.addEventListener('click', e => {
   const v = t.dataset.v;
   switch(t.dataset.act){
     case 'pcat': S.cat = v; document.querySelectorAll('[data-act="pcat"]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v===v)); renderPList(); break;
+    case 'mskill': S.mq = v; if($('#mq')) $('#mq').value = v; renderMembers(); $('#mlist').scrollIntoView({behavior:'smooth', block:'start'}); break;
     case 'mprov': { S.mprov = S.mprov===v ? '' : v; const sel = $('#mprov'); if(sel) sel.value = S.mprov; renderMembers(); break; }
     case 'setmode':
       S.mode = v;
@@ -1583,6 +1603,7 @@ document.addEventListener('click', e => {
     case 'contact': toast(ST.uid ? "Ce membre n'a pas rendu ses coordonnées publiques. L'équipe peut vous mettre en relation : écrivez-nous depuis la page À propos." : 'Connectez-vous pour contacter un membre.'); break;
   }
 });
+document.addEventListener('keydown', e => { if((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('g[role="button"][data-act]')){ e.preventDefault(); e.target.dispatchEvent(new MouseEvent('click', {bubbles:true})); } });
 document.addEventListener('input', e => {
   if(e.target.id && e.target.closest && e.target.closest('#app form') && !e.target.closest('#fIns')) DIRTY.add(e.target.id);
   if(e.target.closest && e.target.closest('#fIns')) S.insTouched = true;

@@ -204,3 +204,23 @@ footer nav a{text-decoration:none;padding:6px 0}
 .auth{max-width:520px;margin:0 auto;padding-bottom:88px}
 @media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
 @media (max-width:480px){ .logo .lockup{font-size:19px} .hact .btn{padding:8px 12px;font-size:14px} .hbar{gap:10px} }
+/* Carte du Gabon (page Compétences et accueil) */
+.gmap svg{width:100%;height:auto;display:block;max-height:640px}
+.gprov path{stroke:#fff;stroke-width:2;stroke-linejoin:round;transition:filter .15s}
+.gprov.click{cursor:pointer;outline:none}
+.gprov.click:hover path,.gprov.click:focus-visible path{filter:brightness(.92) saturate(1.2)}
+.gprov.click:focus-visible path{stroke:var(--yellow);stroke-width:4}
+.gprov.sel path{stroke:var(--yellow);stroke-width:5}
+.glabel{pointer-events:none}
+.gcount{fill:#fff;stroke:var(--line);stroke-width:1.5}
+.gcount.sel{fill:var(--yellow);stroke:var(--yellow-ink)}
+.gnum{font-family:var(--f-display);font-weight:700;font-size:17px;fill:var(--fg);text-anchor:middle}
+.gname{font-size:13px;font-weight:700;fill:var(--fg);text-anchor:middle;paint-order:stroke;stroke:#fff;stroke-width:4px;stroke-linejoin:round}
+.gcity path{fill:var(--yellow);stroke:var(--fg);stroke-width:1}
+.gcity text{font-size:11px;font-weight:600;fill:var(--fg);paint-order:stroke;stroke:#fff;stroke-width:3px}
+.mapwrap{margin-top:20px;padding:24px;border-radius:22px;display:grid;grid-template-columns:minmax(0,1.35fr) minmax(260px,1fr);gap:28px;align-items:start}
+.mapside{display:flex;flex-direction:column;gap:18px}
+.mapside .dias{width:100%;justify-content:space-between;border-style:dashed}
+@media (max-width:860px){.mapwrap{grid-template-columns:1fr;padding:16px}}
+.mapside .dias > span{text-align:left}
+@media (max-width:600px){.gname{font-size:19px;stroke-width:5px}.gnum{font-size:21px}.gcount{r:19px}.gcity text{font-size:15px}}
