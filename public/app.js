@@ -2,7 +2,7 @@
 'use strict';
 
 /* ---------- Contenus (chargés depuis /api/content) ---------- */
-let SCRUTINS = [];
+let SCRUTINS = [], FOLLOWS = [], ABONNES = {};
 let PROVINCES = [], DISPO = {}, ROLES = {}, FREQUENCES = {}, PROFIL_TYPES = {}, EQUIPES = [], EVENTS = [], EVENT_TYPES = [], MEDIA = [], DOCS = [], DATA = [], CONTRIB_TYPES = [], NEWS_CATS = [];
 let CONFIG = { paymentLive: false, mailConfigured: false };
 let PROJECTS = [];
@@ -218,6 +218,8 @@ function vAccueil(){
       <div style="flex:1 1 400px;min-width:0">${mapHTML('', false)}</div>
     </div>
   </section>
+
+  ${communauteHTML()}
 
   <section class="wrap section">
     <div class="shead"><div><p class="eyebrow yellow">Événements virtuels</p><h2>Débattre, contribuer, produire ensemble</h2></div><a class="link" href="#evenements">Tout l'agenda →</a></div>
@@ -498,12 +500,12 @@ function renderMembers(){
   $('#mCount').textContent = list.length + ' résultat' + (list.length>1?'s':'');
   $('#mlist').innerHTML = list.length ? `<div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(280px,1fr))">${list.map((m,i) => `
     <article class="panel mcard">
-      <div style="display:flex;gap:12px;align-items:center">${avatar(m.nom,i,m.photo,'lg')}<div style="min-width:0"><p style="font-weight:700">${esc(m.nom)}${m.isMe?' <span class="chip yellow" style="font-size:12px">Vous</span>':''}${modStatus('membre:'+m.uid)==='verifie'?' <span class="chip green" style="font-size:12px">Profil vérifié</span>':''}${ST.admin && modStatus('membre:'+m.uid)==='masque'?' <span class="chip red" style="font-size:12px">Masqué</span>':''}${m.isMe && !m.visible ? ' <span class="chip" style="font-size:12px">Non visible sur la carte</span>' : ''}</p><p class="small muted">${esc(m.metier)} · ${esc(m.ville)}${m.province!=='Diaspora'?', '+esc(m.province):' (diaspora)'}</p></div></div>
+      <div style="display:flex;gap:12px;align-items:center">${avatar(m.nom,i,m.photo,'lg')}<div style="min-width:0"><p style="font-weight:700"><a href="#membre-${esc(m.uid)}" style="color:inherit">${esc(m.nom)}</a>${m.isMe?' <span class="chip yellow" style="font-size:12px">Vous</span>':''}${m.demo?' <span class="chip red" style="font-size:12px">Fictif</span>':''}${modStatus('membre:'+m.uid)==='verifie'?' <span class="chip green" style="font-size:12px">Profil vérifié</span>':''}${ST.admin && modStatus('membre:'+m.uid)==='masque'?' <span class="chip red" style="font-size:12px">Masqué</span>':''}${m.isMe && !m.visible ? ' <span class="chip" style="font-size:12px">Non visible sur la carte</span>' : ''}</p><p class="small muted">${esc(m.metier)} · ${esc(m.ville)}${m.province!=='Diaspora'?', '+esc(m.province):' (diaspora)'}</p></div></div>
       ${m.type ? `<div>${ptypeChip(m.type)}</div>` : ''}
       <div class="chips">${m.skills.map(s => `<span class="chip blue">${esc(s)}</span>`).join('')}</div>
       <p class="small" style="color:var(--green);font-weight:600">${m.dispo.map(d => DISPO[d]).filter(Boolean).join(' · ')}</p>
       ${contactBlock(m)}
-      <div style="display:flex;gap:8px;margin-top:auto;align-items:center">${m.isMe ? `<a class="btn ghost" style="flex:1" href="#inscription">Modifier mon profil</a>` : (m.email ? `<button class="btn ghost" style="flex:1" data-act="copy" data-v="${esc(m.email)}">Copier l'e-mail</button>` : `<button class="btn ghost" style="flex:1" data-act="contact">Contacter</button>`)}${ST.admin && !m.isMe ? `<button class="del" data-act="delm" data-v="${esc(m.uid)}">Retirer de la carte</button>` : ''}</div>
+      <div style="display:flex;gap:8px;margin-top:auto;align-items:center;flex-wrap:wrap">${m.isMe ? `<a class="btn ghost" href="#inscription">Modifier mon profil</a>` : followBtn(m.uid)}<a class="btn ghost" href="#membre-${esc(m.uid)}">Voir ses activités</a>${!m.isMe && m.email ? `<button class="btn ghost" data-act="copy" data-v="${esc(m.email)}">Copier l'e-mail</button>` : ''}${ST.admin && !m.isMe ? `<button class="del" data-act="delm" data-v="${esc(m.uid)}">Retirer de la carte</button>` : ''}</div>
     </article>`).join('')}</div>` : MEMBERS.length
       ? `<div class="empty"><strong>Aucun membre ne correspond.</strong><p class="muted" style="margin-top:6px">Élargissez la recherche ou retirez le filtre de province.</p></div>`
       : `<div class="empty"><strong>${ST.status==='loading' ? 'Chargement des membres…' : "Aucun membre inscrit pour l'instant."}</strong><p class="muted" style="margin-top:6px">Les profils des membres qui acceptent d'être visibles s'affichent ici et sur la carte.</p><a class="btn primary" style="margin-top:14px" href="#inscription">Être le premier inscrit</a></div>`;
@@ -761,7 +763,7 @@ function vCompte(){
   todo.sort((a,b) => (b.urgent ? 1 : 0) - (a.urgent ? 1 : 0));
 
   const prenom = me ? me.nom.split(' ')[0] : '';
-  const tabs = [['accueil','Vue d\'ensemble', todo.length],['accomp','Mes accompagnements', 0],['agenda','Agenda', futur.length],['dons','Mes dons', 0],['projets','Mes projets', 0],['parametres','Paramètres', 0]];
+  const tabs = [['accueil','Vue d\'ensemble', todo.length],['accomp','Mes accompagnements', 0],['agenda','Agenda', futur.length],['suivis','Abonnements', 0],['dons','Mes dons', 0],['projets','Mes projets', 0],['parametres','Paramètres', 0]];
   const head = `<header class="panel esp-head">
       <div style="display:flex;gap:16px;align-items:center;min-width:0">${avatar(me ? me.nom : ST.email, 0, me && me.photo, 'lg esp-av')}
         <div style="min-width:0"><h1 style="font-size:clamp(26px,3.4vw,36px)">${me ? 'Bonjour ' + esc(prenom) : 'Mon espace'}</h1>
@@ -789,7 +791,7 @@ function vCompte(){
           : `<p class="small muted" style="margin-top:10px">Rien de prévu. <a href="#evenements">Découvrir les événements</a></p>`}
       </section>
     </div>
-    <div class="stats">${stat(actifs.length, `rôle${actifs.length > 1 ? 's' : ''} actif${actifs.length > 1 ? 's' : ''}`, 'accomp')}${stat(roles.reduce((n, r) => n + r.suivi.realises, 0) - roles.filter(r => r.role === 'donateur').reduce((n, r) => n + r.suivi.realises, 0), 'rendez-vous tenus', 'accomp')}${stat(E.events.length, 'événements suivis', 'agenda')}${stat(fcfa(totalPaid), 'donnés', 'dons')}</div>
+    <div class="esp-stats">${stat(actifs.length, `rôle${actifs.length > 1 ? 's' : ''} actif${actifs.length > 1 ? 's' : ''}`, 'accomp')}${stat(roles.reduce((n, r) => n + r.suivi.realises, 0) - roles.filter(r => r.role === 'donateur').reduce((n, r) => n + r.suivi.realises, 0), 'rendez-vous tenus', 'accomp')}${stat(E.events.length, 'événements suivis', 'agenda')}${stat(fcfa(totalPaid), 'donnés', 'dons')}</div>
     ${roles.length ? `<section style="margin-top:28px"><h2 class="esp-h">Mes accompagnements en bref</h2><div class="panel" style="margin-top:12px;overflow:hidden">${roles.map((r, i) => `<button class="rolerow" data-act="etab" data-v="accomp" style="${i ? 'border-top:1px solid var(--line)' : ''}"><span style="min-width:0;flex:1"><strong>${esc(r.benef === ST.uid ? roleLabel(r.role) + ' : ' + r.nom : roleLabel(r.role))}</strong> <span class="muted">· ${esc(r.projetTitre)}</span><span class="small muted" style="display:block">${esc(r.uid === ST.uid && r.benefNom ? 'Avec ' + r.benefNom + ' · ' : '')}${esc(bilanTxt(r))}</span></span>${etatChip(r)}</button>`).join('')}</div></section>` : ''}`;
   }
   if(tab === 'accomp'){
@@ -821,6 +823,18 @@ function vCompte(){
         ${(S.mySubs || []).length ? subsHTML(S.mySubs) : `<p class="small muted" style="margin-top:8px">Aucun projet proposé. Si vous portez un projet, présentez-le : l'équipe le vérifie avant de le publier.</p>`}</section>
       <section style="margin-top:30px"><h2 class="esp-h">Mes propositions d'aide</h2>
         ${E.engagements.length ? `<div class="panel" style="margin-top:12px;padding:4px 18px"><ul style="list-style:none;margin:0;padding:0">${E.engagements.map((e, i) => { const d = ENGS[e.statut] || ['En attente','blue']; return `<li style="${i ? 'border-top:1px solid var(--line);' : ''}padding:12px 0;display:flex;justify-content:space-between;gap:10px"><span><a href="#projet-${esc(e.projet)}" style="font-weight:600">${esc(e.titre)}</a><span class="small muted" style="display:block">${esc(e.besoin)} · ${esc(dFmt(e.at))}</span></span><span class="chip ${d[1]}" style="font-size:12px;align-self:center">${d[0]}</span></li>`; }).join('')}</ul></div>` : `<p class="small muted" style="margin-top:8px">Aucune proposition. Proposez vos compétences depuis la fiche d'un projet.</p>`}</section>`;
+  }
+  if(tab === 'suivis'){
+    const fol = FOLLOWS.map(u => MEMBERS.find(m => m.uid === u)).filter(Boolean), feed = activityItems().filter(i => FOLLOWS.includes(i.uid) && i.type !== 'inscription');
+    body = `<div class="esp-grid">
+      <section><h2 class="esp-h">Fil des membres que je suis</h2>
+        <div style="display:flex;flex-direction:column;gap:10px;margin-top:12px">${feed.length ? feed.slice(0, 40).map(i => feedItemHTML(i, true)).join('') : empty(fol.length ? 'Pas encore d\'activité.' : 'Vous ne suivez personne pour l\'instant.', 'Suivez des membres pour voir ici leurs événements, commentaires, informations partagées et documents.')}</div></section>
+      <aside style="display:flex;flex-direction:column;gap:16px">
+        <div class="panel" style="padding:20px"><p style="font-weight:700">Rechercher un membre à suivre</p>
+          <label class="field" style="margin-top:10px"><span class="sr">Nom, métier, compétence ou ville</span><input id="espq" type="search" placeholder="Nom, métier, compétence, ville…" autocomplete="off" value="${esc(S.espq || '')}"></label>
+          <div id="espRes" style="margin-top:4px">${espSearchHTML(S.espq || '')}</div></div>
+        <div class="panel" style="padding:20px"><p style="font-weight:700">Je suis ${fol.length} membre${fol.length > 1 ? 's' : ''}</p>${fol.length ? fol.map(m => memberMini(m)).join('') : '<p class="small muted" style="margin-top:6px">Aucun pour l\'instant.</p>'}</div>
+      </aside></div>`;
   }
   if(tab === 'parametres') body = settingsHTML();
   return `<div class="wrap esp">${head}<div id="espBody" style="margin-top:22px">${body}</div></div>`;
@@ -1172,8 +1186,8 @@ function renderMedia(){
 }
 
 /* ---------- Activités ---------- */
-const ATYPES = {inscription:'Inscription', contribution:'Contribution', lien:'Lien partagé', accompagnement:"Proposition d'aide"};
-const ATABS = [['tout','Tout'],['inscription','Inscriptions'],['contribution','Contributions'],['lien','Liens'],['accompagnement',"Propositions d'aide"]];
+const ATYPES = {inscription:'Inscription', contribution:'Commentaire', lien:'Information partagée', accompagnement:"Proposition d'aide", evenement:'Événement', document:'Document', projet:'Projet', role:'Accompagnement'};
+const ATABS = [['tout','Tout'],['evenement','Événements'],['contribution','Commentaires'],['lien','Informations'],['document','Documents'],['accompagnement',"Propositions d'aide"],['inscription','Inscriptions']];
 function activityItems(){
   const items = [];
   MEMBERS.filter(m => m.visible).forEach(m => items.push({type:'inscription', uid:m.uid, at:m.joined || m.at, html:`a rejoint la communauté${m.metier ? ' · ' + esc(m.metier) : ''}${m.ville ? ' à ' + esc(m.ville) : ''}`}));
@@ -1181,7 +1195,78 @@ function activityItems(){
   S.news.forEach(n => items.push({type:'lien', uid:n.uid, at:n.at, html:`a partagé un lien : ${/^https?:\/\//i.test(n.url || '') ? `<a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer nofollow ugc">${esc(n.titre)}</a>` : esc(n.titre)}`}));
   ENG.forEach(e => { const p = PROJECTS.find(x => x.id === e.projet); if(!p) return;
     items.push({type:'accompagnement', uid:e.uid, at:e.at, html:`propose d'accompagner <a href="#projet-${esc(p.id)}">${esc(p.titre)}</a> · ${esc(e.besoin)}${e.format ? ' · ' + esc(e.format) : ''}`, quote: ST.admin ? (PROPS[e.id] || '') : '', priv: ST.admin}); });
+  EVENTS.filter(e => e.uid && e.publie).forEach(e => items.push({type:'evenement', uid:e.uid, at:e.at || e.start, html:`organise l'événement <a href="#evenement-${esc(e.id)}">${esc(e.titre)}</a> · ${esc(evParts(e).jour)}`}));
+  PROJECTS.forEach(p => { if(p.porteurUid) items.push({type:'projet', uid:p.porteurUid, at:p.at, html:`porte le projet <a href="#projet-${esc(p.id)}">${esc(p.titre)}</a>, publié après validation`});
+    (p.docs || []).forEach(d => { if(d.uid) items.push({type:'document', uid:d.uid, at:d.at, html:`a publié un document sur <a href="#projet-${esc(p.id)}">${esc(p.titre)}</a> : <a href="/api/documents/${esc(d.id)}" target="_blank" rel="noopener">${esc(d.titre || d.nom)}</a>`}); }); });
+  EQUIPES.forEach(r => { const p = PROJECTS.find(x => x.id === r.projet); if(p) items.push({type:'role', uid:r.uid, at:r.at, html:`accompagne <a href="#projet-${esc(p.id)}">${esc(p.titre)}</a> comme ${esc(roleLabel(r.role).toLowerCase())}`}); });
   return items.filter(i => i.at).sort((a,b) => String(b.at).localeCompare(String(a.at)));
+}
+function feedItemHTML(i, compact){
+  const m = MEMBERS.find(x => x.uid === i.uid), nom = authorName(i.uid);
+  const who = m && m.visible ? `<a href="#membre-${esc(i.uid)}" style="font-weight:700">${esc(nom)}</a>` : `<strong>${esc(nom)}</strong>`;
+  return `<article class="panel" style="padding:${compact ? '12px 14px' : '16px 18px'};display:flex;gap:14px;align-items:flex-start">${avatar(nom, hashIdx(i.uid), m && m.photo)}
+    <div style="min-width:0;flex:1"><p style="overflow-wrap:anywhere">${who}${i.uid === ST.uid ? ' <span class="chip yellow" style="font-size:12px;padding:1px 8px">Vous</span>' : ''} ${i.html}</p>
+    ${i.quote ? `<p class="small muted" style="margin-top:6px;white-space:pre-line;overflow-wrap:anywhere;border-left:3px solid var(--line);padding-left:10px">${esc(i.quote.length > 280 ? i.quote.slice(0,280) + '…' : i.quote)}</p>` : ''}
+    <p class="tiny muted" style="margin-top:6px">${ATYPES[i.type] || ''} · ${esc(when(i.at))}</p></div></article>`;
+}
+function followBtn(uid, small){
+  if(uid === ST.uid) return '';
+  const on = FOLLOWS.includes(uid);
+  return `<button class="btn ${on ? 'ghost' : 'blue'}${small ? ' sm' : ''}" data-act="follow" data-v="${esc(uid)}" aria-pressed="${on}">${on ? '✓ Suivi' : '+ Suivre'}</button>`;
+}
+const enVue = () => { const c = {}; activityItems().filter(i => i.type !== 'inscription').forEach(i => c[i.uid] = (c[i.uid] || 0) + 1);
+  return MEMBERS.filter(m => m.visible && !m.isMe).map(m => ({ m, score:(ABONNES[m.uid] || 0) * 3 + (c[m.uid] || 0) + (modStatus('membre:' + m.uid) === 'verifie' ? 2 : 0), acts:c[m.uid] || 0 })).sort((a,b) => b.score - a.score); };
+function memberMini(m, extra){
+  return `<div style="display:flex;gap:12px;align-items:center;padding:10px 0">${avatar(m.nom, hashIdx(m.uid), m.photo)}<a href="#membre-${esc(m.uid)}" style="min-width:0;flex:1;text-decoration:none;color:inherit"><strong style="display:block;font-size:15px">${esc(m.nom)}</strong><span class="tiny muted">${esc(m.metier)} · ${esc(m.ville)}${extra ? ' · ' + extra : ''}</span></a>${followBtn(m.uid, true)}</div>`;
+}
+function espSearchHTML(q){
+  q = q.trim().toLowerCase();
+  const list = q ? MEMBERS.filter(m => m.visible && !m.isMe && [m.nom, m.metier, m.ville, m.province, ...m.skills].join(' ').toLowerCase().includes(q)).slice(0, 8)
+    : enVue().filter(x => !FOLLOWS.includes(x.m.uid)).slice(0, 5).map(x => x.m);
+  return (q ? '' : '<p class="tiny muted" style="margin-top:6px">Suggestions : membres en vue</p>') + (list.length ? list.map(m => memberMini(m)).join('') : '<p class="small muted" style="margin-top:8px">Aucun membre ne correspond.</p>');
+}
+function communauteHTML(){
+  const all = activityItems().filter(i => i.type !== 'inscription'), vue = enVue().slice(0, 5);
+  if(!all.length && !vue.length) return '';
+  const suivis = FOLLOWS.length ? all.filter(i => FOLLOWS.includes(i.uid)) : [];
+  const tab = S.hfeed || (suivis.length ? 'suivis' : 'tous');
+  const list = (tab === 'suivis' ? suivis : all).slice(0, 6);
+  return `<section class="wrap section">
+    <div class="shead"><div><p class="eyebrow blue">La communauté en action</p><h2>Suivez les membres qui font bouger les choses</h2></div><a class="link" href="#activites">Toutes les activités →</a></div>
+    <div class="esp-grid" style="grid-template-columns:minmax(0,1.6fr) minmax(280px,1fr)">
+      <div>${ST.uid ? `<div class="tabs" style="margin-bottom:12px"><button class="tab" data-act="hfeed" data-v="suivis" aria-pressed="${tab === 'suivis'}">Membres que je suis (${FOLLOWS.length})</button><button class="tab" data-act="hfeed" data-v="tous" aria-pressed="${tab === 'tous'}">Toute la communauté</button></div>` : ''}
+        <div style="display:flex;flex-direction:column;gap:10px">${list.length ? list.map(i => feedItemHTML(i, true)).join('') : `<div class="empty"><strong>${tab === 'suivis' ? 'Les membres que vous suivez n\'ont rien publié récemment.' : 'Aucune activité pour l\'instant.'}</strong><p class="muted" style="margin-top:6px">${tab === 'suivis' ? 'Suivez d\'autres membres depuis la liste « Membres en vue » ou la carte des compétences.' : ''}</p></div>`}</div></div>
+      <aside class="panel" style="padding:20px"><p style="font-family:var(--f-display);font-weight:700;font-size:18px">Membres en vue</p><p class="tiny muted">Les plus suivis et les plus actifs</p>
+        <div style="margin-top:6px">${vue.map(({m, acts}) => memberMini(m, `${ABONNES[m.uid] || 0} abonné${(ABONNES[m.uid] || 0) > 1 ? 's' : ''}`)).join('') || '<p class="small muted">Bientôt ici.</p>'}</div>
+        <a class="btn ghost block" style="margin-top:10px" href="#competences">Rechercher des membres à suivre</a></aside>
+    </div></section>`;
+}
+function vMembre(uid){
+  const m = MEMBERS.find(x => x.uid === uid && (x.visible || x.isMe));
+  if(!m) return `<div class="wrap page-head" style="padding-bottom:88px"><h1>${ST.status === 'loading' ? 'Chargement…' : 'Membre introuvable'}</h1><p class="lead muted">${ST.status === 'loading' ? '' : `Ce profil n'existe pas ou n'est pas public. <a class="link" href="#competences">Rechercher un membre</a>`}</p></div>`;
+  const items = activityItems().filter(i => i.uid === uid), n = t => items.filter(i => i.type === t).length;
+  const filt = S.mfeed && S.mfeed !== 'tout' ? items.filter(i => i.type === S.mfeed) : items;
+  const roles = EQUIPES.filter(r => r.uid === uid);
+  return `<div class="wrap" style="padding-bottom:88px">
+    <p class="small muted" style="padding-top:24px"><a href="#competences" style="text-decoration:none">Membres</a> / <span style="color:var(--fg)">${esc(m.nom)}</span></p>
+    <header class="panel esp-head" style="margin-top:16px">
+      <div style="display:flex;gap:18px;align-items:center;min-width:0">${avatar(m.nom, hashIdx(uid), m.photo, 'lg esp-av')}
+        <div style="min-width:0"><h1 style="font-size:clamp(26px,3.4vw,38px)">${esc(m.nom)}</h1><p class="muted">${esc(m.metier)} · ${esc(m.ville)}${m.province !== 'Diaspora' ? ', ' + esc(m.province) : ' (diaspora)'}</p>
+          <div class="chips" style="margin-top:8px">${ptypeChip(m.type)}${modStatus('membre:' + uid) === 'verifie' ? '<span class="chip ok" style="font-size:12px;font-weight:600">Profil vérifié</span>' : ''}${m.demo ? '<span class="chip red" style="font-size:12px">Profil fictif (démonstration)</span>' : ''}</div></div></div>
+      <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap"><span class="small muted"><strong class="num" style="color:var(--fg);font-size:20px">${ABONNES[uid] || 0}</strong> abonné${(ABONNES[uid] || 0) > 1 ? 's' : ''}</span>${m.isMe ? '<a class="btn ghost" href="#inscription">Modifier mon profil</a>' : followBtn(uid)}</div>
+    </header>
+    <div class="esp-grid" style="margin-top:22px;grid-template-columns:minmax(0,1.6fr) minmax(260px,1fr)">
+      <section><div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:10px"><h2 class="esp-h">Activités</h2><span class="small muted">${items.length} au total</span></div>
+        <div class="tabs" style="margin-top:12px">${ATABS.filter(([k]) => k === 'tout' || n(k)).map(([k,l]) => `<button class="tab" data-act="mfeed" data-v="${k}" aria-pressed="${(S.mfeed || 'tout') === k}">${l}${k !== 'tout' ? ` (${n(k)})` : ''}</button>`).join('')}</div>
+        <div style="display:flex;flex-direction:column;gap:10px;margin-top:14px">${filt.length ? filt.slice(0, 60).map(i => feedItemHTML(i)).join('') : '<div class="empty"><strong>Aucune activité pour l\'instant.</strong></div>'}</div></section>
+      <aside style="display:flex;flex-direction:column;gap:16px">
+        <div class="panel" style="padding:20px"><p style="font-weight:700">Compétences</p><div class="chips" style="margin-top:10px">${m.skills.map(x => `<span class="chip blue">${esc(x)}</span>`).join('')}</div>
+          ${m.dispo.length ? `<p class="small" style="color:var(--green);font-weight:600;margin-top:12px">${m.dispo.map(d => DISPO[d]).filter(Boolean).join(' · ')}</p>` : ''}
+          ${contactBlock(m) ? `<div style="margin-top:12px">${contactBlock(m)}</div>` : ''}</div>
+        ${roles.length ? `<div class="panel" style="padding:20px"><p style="font-weight:700">Accompagne</p>${roles.map(r => { const p = PROJECTS.find(x => x.id === r.projet); return p ? `<p class="small" style="margin-top:8px"><a href="#projet-${esc(p.id)}">${esc(p.titre)}</a> · ${esc(roleLabel(r.role))}</p>` : ''; }).join('')}</div>` : ''}
+        <div class="panel" style="padding:20px"><p style="font-weight:700">En chiffres</p><dl class="kv" style="margin-top:10px"><dt>Événements organisés</dt><dd class="num">${n('evenement')}</dd><dt>Commentaires</dt><dd class="num">${n('contribution')}</dd><dt>Informations partagées</dt><dd class="num">${n('lien')}</dd><dt>Documents publiés</dt><dd class="num">${n('document')}</dd><dt>Membre depuis</dt><dd>${esc(dFmt(m.joined))}</dd></dl></div>
+      </aside>
+    </div></div>`;
 }
 function vActivites(){
   return `<div class="wrap">
@@ -1213,11 +1298,7 @@ function renderActivites(){
   sel.value = people.includes(S.aperson) || S.aperson === ST.uid ? S.aperson : '';
   const list = all.filter(i => (S.atype === 'tout' || i.type === S.atype) && (!sel.value || i.uid === sel.value));
   const shown = list.slice(0, S.alimit);
-  $('#aFeed').innerHTML = shown.length ? shown.map(i => { const m = MEMBERS.find(x => x.uid === i.uid);
-    return `<article class="panel" style="padding:16px 18px;display:flex;gap:14px;align-items:flex-start">${avatar(authorName(i.uid), hashIdx(i.uid), m && m.photo)}
-      <div style="min-width:0;flex:1"><p style="overflow-wrap:anywhere"><strong>${esc(authorName(i.uid))}</strong>${i.uid === ST.uid ? ' <span class="chip yellow" style="font-size:12px;padding:1px 8px">Vous</span>' : ''} ${i.html}</p>
-      ${i.quote ? `<p class="small muted" style="margin-top:6px;white-space:pre-line;overflow-wrap:anywhere;border-left:3px solid var(--line);padding-left:10px">${esc(i.quote.length > 280 ? i.quote.slice(0,280) + '…' : i.quote)}${i.priv ? '<span class="tiny" style="display:block;margin-top:4px">Message visible par les administrateurs uniquement</span>' : ''}</p>` : ''}
-      <p class="tiny muted" style="margin-top:6px">${ATYPES[i.type]} · ${esc(when(i.at))}</p></div></article>`; }).join('') +
+  $('#aFeed').innerHTML = shown.length ? shown.map(i => feedItemHTML(i)).join('') +
       (list.length > shown.length ? `<button class="btn ghost" data-act="amore" style="align-self:center">Afficher plus d'activités</button>` : '')
     : `<div class="empty"><strong>${ST.status === 'loading' ? 'Chargement des activités…' : "Aucune activité pour l'instant."}</strong><p class="muted" style="margin-top:6px">Les inscriptions, contributions, liens partagés et propositions d'aide des membres apparaîtront ici.</p><a class="btn primary" style="margin-top:14px" href="#inscription">Créer mon profil</a></div>`;
   const count = {}; all.filter(i => i.type !== 'inscription').forEach(i => count[i.uid] = (count[i.uid] || 0) + 1);
@@ -1239,8 +1320,8 @@ function renderActivites(){
 }
 
 /* ---------- Administration ---------- */
-const STATUTS = {approuve:['Approuvé','green'], refuse:['Refusé','red'], complements:['Compléments demandés','yellow'], verifie:['Vérifié','green'], masque:['Masqué','red'], accepte:['Acceptée','green'], decline:['Déclinée','red'], annule:['Décision annulée',''], virement_recu:['Virement reçu','green'], role_attribue:['Rôle attribué','green'], role_suspendu:['Rôle suspendu','yellow'], role_termine:['Rôle terminé',''], role_actif:['Rôle réactivé','green'], role_retire:['Rôle retiré','red'], vote_ouvert:['Vote ouvert','green'], vote_clos:['Vote clôturé',''], vote_gagnant:['Projet retenu','green'], vote_supprime:['Vote supprimé','red'], doc_retire:['Document retiré','red']};
-const ACTION_LABEL = {approuve:'a approuvé', refuse:'a refusé', complements:'a demandé des compléments pour', verifie:'a vérifié', masque:'a masqué', accepte:'a accepté', decline:'a décliné', annule:'a annulé la décision sur', virement_recu:'a confirmé', role_attribue:'a attribué', role_suspendu:'a suspendu', role_termine:'a clôturé', role_actif:'a réactivé', role_retire:'a retiré', vote_ouvert:'a ouvert', vote_clos:'a clôturé', vote_gagnant:'a désigné le projet retenu pour', vote_supprime:'a supprimé', doc_retire:'a retiré'};
+const STATUTS = {approuve:['Approuvé','green'], refuse:['Refusé','red'], complements:['Compléments demandés','yellow'], verifie:['Vérifié','green'], masque:['Masqué','red'], accepte:['Acceptée','green'], decline:['Déclinée','red'], annule:['Décision annulée',''], virement_recu:['Virement reçu','green'], role_attribue:['Rôle attribué','green'], role_suspendu:['Rôle suspendu','yellow'], role_termine:['Rôle terminé',''], role_actif:['Rôle réactivé','green'], role_retire:['Rôle retiré','red'], vote_ouvert:['Vote ouvert','green'], vote_clos:['Vote clôturé',''], vote_gagnant:['Projet retenu','green'], vote_supprime:['Vote supprimé','red'], demo_cree:['Démo créée',''], demo_supprime:['Démo supprimée',''], doc_retire:['Document retiré','red']};
+const ACTION_LABEL = {approuve:'a approuvé', refuse:'a refusé', complements:'a demandé des compléments pour', verifie:'a vérifié', masque:'a masqué', accepte:'a accepté', decline:'a décliné', annule:'a annulé la décision sur', virement_recu:'a confirmé', demo_cree:'a créé', demo_supprime:'a supprimé', role_attribue:'a attribué', role_suspendu:'a suspendu', role_termine:'a clôturé', role_actif:'a réactivé', role_retire:'a retiré', vote_ouvert:'a ouvert', vote_clos:'a clôturé', vote_gagnant:'a désigné le projet retenu pour', vote_supprime:'a supprimé', doc_retire:'a retiré'};
 const METHOD_LABEL = {mm:'Mobile Money', cb:'Carte bancaire', paypal:'PayPal', vir:'Virement'};
 const DON_STATUT = {paye:['Payé','green'], en_attente:['En attente','yellow'], echec:['Échec','red'], demo:['Démo','']};
 const modOf = k => MOD[k] || null;
@@ -1302,6 +1383,10 @@ function renderAdmin(){
         <dl class="kv" style="margin-top:12px">${Object.entries(METHOD_LABEL).map(([k,l]) => `<dt>${l}</dt><dd>${pay[k] ? '<span class="chip green" style="font-weight:600">Actif</span>' : '<span class="chip yellow" style="font-weight:600">Mode démo</span>'}</dd>`).join('')}</dl>
         <dl class="kv" style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px"><dt>Zoom (création des réunions)</dt><dd>${ADSTATS && ADSTATS.zoom && ADSTATS.zoom.api ? '<span class="chip green" style="font-weight:600">Actif</span>' : '<span class="chip yellow" style="font-weight:600">Non connecté</span>'}</dd><dt>Zoom (suivi des participants)</dt><dd>${ADSTATS && ADSTATS.zoom && ADSTATS.zoom.webhook ? '<span class="chip green" style="font-weight:600">Actif</span>' : '<span class="chip yellow" style="font-weight:600">Non connecté</span>'}</dd></dl>
         <p class="tiny muted" style="margin-top:12px">Un moyen de paiement passe en « Actif » dès que les identifiants du prestataire sont ajoutés dans les réglages de l'hébergeur (voir le guide de mise en ligne).</p></div>
+      <div class="panel" style="padding:22px;${ADSTATS && ADSTATS.demo ? 'border:2px solid var(--yellow)' : ''}"><p style="font-family:var(--f-display);font-weight:700;font-size:18px">Données de démonstration</p>
+        ${ADSTATS && ADSTATS.demo ? `<p class="small" style="margin-top:8px"><strong>${ADSTATS.demo} profils fictifs</strong> sont en ligne, avec leurs activités : événements, commentaires, informations, projets, documents, accompagnements, abonnements et un vote. Ils sont marqués « Fictif » sur le site.</p>
+          <button class="btn danger" style="margin-top:12px" data-act="demodel">Supprimer toutes les données de démonstration</button><p class="tiny muted" style="margin-top:8px">Supprime uniquement les comptes fictifs et tout ce qu'ils ont créé. Les vrais membres, projets et dons ne sont pas touchés.</p>`
+        : `<p class="small muted" style="margin-top:8px">Créez une vingtaine de profils fictifs avec des activités, pour voir le site tel qu'il sera avec de nombreux membres. Ils pourront être supprimés d'un clic.</p><button class="btn primary" style="margin-top:12px" data-act="demoadd">Créer les données de démonstration</button>`}</div>
       <div class="panel" style="padding:22px"><p style="font-family:var(--f-display);font-weight:700;font-size:18px">Dernières décisions</p>
         <div style="display:flex;flex-direction:column;gap:10px;margin-top:12px">${JOURNAL.length ? JOURNAL.slice(0,6).map(m => `<p class="small"><strong>${esc(authorName(m.admin_id))}</strong> ${ACTION_LABEL[m.statut] || 'a traité'} ${describeKey(m.key)} <span class="tiny muted">· ${esc(when(m.at))}</span></p>`).join('') : "<p class=\"small muted\">Aucune décision pour l'instant.</p>"}</div>
         <button class="link" data-act="adtab" data-v="journal" style="background:none;border:none;cursor:pointer;padding-left:0;margin-top:8px">Voir tout le journal →</button></div>
@@ -1411,6 +1496,7 @@ function describeKey(k){
   if(type === 'lien'){ const l = S.news.find(x => x.id === id); return `un lien${l ? ' partagé par ' + esc(authorName(l.uid)) : ''}`; }
   if(type === 'don') return 'un virement';
   if(type === 'doc') return 'un document de projet';
+  if(type === 'demo') return 'les données de démonstration';
   if(type === 'scrutin'){ const v = SCRUTINS.find(x => x.id === id); return `le vote « ${esc(v ? v.titre : 'supprimé')} »`; }
   if(type === 'role'){ const r = ((ADSTATS && ADSTATS.roles) || []).find(x => x.id === id); return r ? `le rôle de ${esc(roleLabel(r.role).toLowerCase())} de ${esc(r.nom)} sur « ${esc(r.projetTitre)} »` : 'un rôle retiré'; }
   if(type === 'event'){ const e = EVENTS.find(x => x.id === id); return `l'événement « ${esc(e ? e.titre : 'retiré')} »`; }
@@ -1479,7 +1565,7 @@ async function load(){
     try{
       const b = await api('GET', '/api/bootstrap');
       ST.uid = b.me ? b.me.id : null; ST.email = b.me ? b.me.email : ''; ST.admin = !!(b.me && b.me.role === 'admin');
-      PROJECTS = b.projects; EVENTS = b.events; EQUIPES = b.equipes || []; SCRUTINS = b.scrutins || []; MEMBERS = b.members; ENG = b.engagements; MOD = b.moderation;
+      PROJECTS = b.projects; EVENTS = b.events; EQUIPES = b.equipes || []; SCRUTINS = b.scrutins || []; FOLLOWS = b.follows || []; ABONNES = b.abonnes || {}; MEMBERS = b.members; ENG = b.engagements; MOD = b.moderation;
       S.contribs = b.contributions; S.news = b.links; S.names = b.names; S.myVotes = b.myVotes; S.evReg = b.evReg; S.mySubs = b.mySubs;
       S.me = b.profile; S.myContact = b.contact;
       S.espace = ST.uid ? await api('GET', '/api/espace').catch(() => S.espace) : null;
@@ -1502,6 +1588,7 @@ function setChrome(){
   const msgs = [];
   if(ex) msgs.push('Le Fonds Mbolo-Savoir est un vrai projet en préparation, les autres projets sont des exemples');
   if(EVENTS.some(e => e.exemple && e.publie)) msgs.push("les événements marqués « exemple » servent de démonstration");
+  if(MEMBERS.some(m => m.demo)) msgs.push('les profils marqués « Fictif » sont des données de démonstration');
   if(!CONFIG.paymentLive) msgs.push('les dons sont en mode démonstration');
   demo.textContent = msgs.join(' · '); demo.hidden = !msgs.length;
   $('#navAdmin').hidden = !ST.admin;
@@ -1528,6 +1615,8 @@ function refreshAll(){
   if(h === 'evenements' || h.startsWith('evenement-')){ if(typing) renderContribs(); else { const y = window.scrollY; route(true); window.scrollTo(0, y); } }
   if(h === 'mediatheque') renderMedia();
   if(h === 'activites') renderActivites();
+  if(h.startsWith('membre-') && !typing){ const y = window.scrollY; route(true); window.scrollTo(0, y); }
+  if(h === 'accueil' || h === 'compte'){}
   if(h === 'admin' && !typing) preserve(renderAdmin);
   if(h === 'projets'){ if($('#votesBox')) $('#votesBox').innerHTML = votesSection(); renderPList(); if(!typing) preserve(renderMySubs); }
   if(h.startsWith('projet-')){
@@ -1550,6 +1639,7 @@ function route(keepScroll){
   else if(h.startsWith('reinitialiser=')){ v = ''; html = vReset(h.slice(14)); }
   else if(h.startsWith('don-')){ v = 'projets'; html = vDon(h.slice(4)); }
   else if(h.startsWith('evenement-')){ v = 'evenements'; html = vEvenement(h.slice(10)); }
+  else if(h.startsWith('membre-')){ v = 'competences'; html = vMembre(h.slice(7)); }
   else if(!VIEWS[h]){ v = 'accueil'; html = vAccueil(); }
   else html = VIEWS[h]();
   if(current !== h){ DIRTY.clear(); TOGGLED.clear(); S.insTouched = false; if(S.photoDraft && S.photoDraft.url) URL.revokeObjectURL(S.photoDraft.url); S.photoDraft = undefined; }
@@ -1564,7 +1654,7 @@ function route(keepScroll){
   if(h === 'admin') renderAdmin();
   if(h.startsWith('don-')) renderDon(h.slice(4));
   if(h.startsWith('projet-')) updatePayFields();
-  const p = (h.startsWith('projet-') && PROJECTS.find(x => x.id === h.slice(7))) || (h.startsWith('evenement-') && EVENTS.find(x => x.id === h.slice(10)));
+  const p = (h.startsWith('projet-') && PROJECTS.find(x => x.id === h.slice(7))) || (h.startsWith('evenement-') && EVENTS.find(x => x.id === h.slice(10))) || (h.startsWith('membre-') && (({nom}) => ({titre:nom}))(MEMBERS.find(x => x.uid === h.slice(7)) || {nom:'Membre'}));
   document.title = (p ? p.titre + ' · ' : TITLES[h] ? TITLES[h] + ' · ' : '') + 'Gabonais Autrement';
   document.querySelectorAll('nav.main a').forEach(a => a.getAttribute('href')==='#'+v ? a.setAttribute('aria-current','page') : a.removeAttribute('aria-current'));
   $('#nav').classList.remove('open'); $('#menuBtn').setAttribute('aria-expanded','false');
@@ -1642,6 +1732,12 @@ document.addEventListener('click', e => {
       S.roleDraft = { projet:en.projet, uid:en.uid, engagement:en.id, role:/mentor/i.test(en.besoin) ? 'mentor' : 'ressource', mission:en.besoin + (need ? ' · ' + need.d : ''), frequence:/mois|mensuel/i.test(need ? need.d : '') ? 'mensuel' : /semaine/i.test(need ? need.d : '') ? 'hebdo' : 'mensuel' };
       S.adtab = 'accomp'; renderAdmin(); window.scrollTo(0, 0); } break; }
     case 'etab': S.etab = v; if(current !== 'compte'){ location.hash = '#compte'; break; } route(true); { const el = $('#espTabs'); if(el && el.getBoundingClientRect().top < 0) el.scrollIntoView({block:'start'}); } break;
+    case 'follow': if(!ST.uid){ toast('Connectez-vous pour suivre les activités des membres.'); S.afterLogin = location.hash; location.hash = '#connexion'; break; }
+      { const on = FOLLOWS.includes(v); act(() => api(on ? 'DELETE' : 'POST', '/api/follows/' + encodeURIComponent(v)), on ? 'Vous ne suivez plus ce membre.' : `Vous suivez ${authorName(v)} : ses activités apparaissent sur l'accueil et dans votre espace.`); } break;
+    case 'mfeed': S.mfeed = v; route(true); break;
+    case 'hfeed': S.hfeed = v; { const y = window.scrollY; route(true); window.scrollTo(0, y); } break;
+    case 'demoadd': act(() => api('POST', '/api/admin/demo'), 'Données de démonstration créées : parcourez le site pour les voir.'); break;
+    case 'demodel': if(confirmInline('demodel', 'Cliquez une seconde fois pour supprimer tous les profils fictifs et leurs activités.')) act(() => api('DELETE', '/api/admin/demo'), 'Données de démonstration supprimées.'); break;
     case 'goto': { const el = document.getElementById(v); if(el) el.scrollIntoView({behavior:'smooth', block:'start'}); break; }
     case 'roledraftx': S.roleDraft = null; renderAdmin(); break;
     case 'rfilter': S.rfilter = v; renderAdmin(); break;
@@ -1660,6 +1756,7 @@ document.addEventListener('input', e => {
   if(e.target.id==='iPwd' || e.target.id==='iPwd2') updatePwd();
   if(e.target.id==='pq'){ S.q = e.target.value; renderPList(); }
   if(e.target.id==='mq'){ S.mq = e.target.value; renderMembers(); }
+  if(e.target.id==='espq' && $('#espRes')){ S.espq = e.target.value; $('#espRes').innerHTML = espSearchHTML(e.target.value); }
   if(e.target.id==='amtOther'){ const n = parseInt(e.target.value,10); if(n>0){ S.amount = n; document.querySelectorAll('input[name="amt"]').forEach(r => r.checked = false); $('#donBtn').textContent = `Donner ${nf.format(n)} FCFA`; } }
 });
 document.addEventListener('change', e => {

@@ -9,6 +9,7 @@ const C = require('./content');
 const { providerFor, paymentStatus, formActions } = require('./payments');
 const { sendMail, mailConfigured } = require('./mail');
 const zoom = require('./zoom');
+const demo = require('./demo');
 
 const SESSION_DAYS = 30;
 const COOKIE = 'ga_sid';
@@ -132,12 +133,12 @@ function createApp({ db, config = {} }) {
     const rows = await db.query(`SELECT p.id, p.data, p.base_collecte, p.base_donateurs, p.submission_id, p.position, p.created_at,
         COALESCE(SUM(d.amount) FILTER (WHERE d.status = 'paye'), 0) AS paye, COUNT(d.id) FILTER (WHERE d.status = 'paye') AS nb
       FROM projects p LEFT JOIN donations d ON d.project_id = p.id GROUP BY p.id ORDER BY p.position, p.created_at`);
-    const docs = await db.query(`SELECT d.id, d.project_id, d.titre, d.nom, d.mime, d.taille, d.created_at FROM project_docs d JOIN projects p ON p.id = d.project_id ORDER BY d.created_at`);
-    return rows.map(r => ({ ...r.data, id: r.id, dyn: !!r.submission_id, collecte: Number(r.base_collecte) + Number(r.paye), donateurs: Number(r.base_donateurs) + Number(r.nb),
+    const docs = await db.query(`SELECT d.id, d.project_id, d.user_id, d.titre, d.nom, d.mime, d.taille, d.created_at FROM project_docs d JOIN projects p ON p.id = d.project_id ORDER BY d.created_at`);
+    return rows.map(r => ({ ...r.data, id: r.id, dyn: !!r.submission_id, at: iso(r.created_at), collecte: Number(r.base_collecte) + Number(r.paye), donateurs: Number(r.base_donateurs) + Number(r.nb),
       docs: docs.filter(d => d.project_id === r.id).map(fmtDoc) }));
   }
 
-  const fmtDoc = d => ({ id: d.id, titre: d.titre, nom: d.nom, mime: d.mime, taille: d.taille, at: iso(d.created_at) });
+  const fmtDoc = d => ({ id: d.id, uid: d.user_id || '', titre: d.titre, nom: d.nom, mime: d.mime, taille: d.taille, at: iso(d.created_at) });
   async function subExtras(subIds) {
     const out = {};
     subIds.forEach(id => { out[id] = { docs: [], reponses: [] }; });
@@ -176,7 +177,7 @@ function createApp({ db, config = {} }) {
       id: e.id, titre: e.titre, type: e.type, desc: e.descr, intervenants: e.intervenants, start: iso(e.starts_at), duree: e.duration_min,
       exemple: e.exemple, programme: e.data.programme || null, porteur: e.porteur || (e.seed ? 'Équipe Gabonais Autrement' : 'Un membre'), uid: e.user_id,
       publie: e.seed || e.statut === 'approuve', statut: e.seed ? 'approuve' : (e.statut || ''), note: (admin || (uid && e.user_id === uid)) ? (e.note || '') : '',
-      inscrits: e.inscrits, lienPret: !!(e.zoom_join_url || e.lien), zoom: !!e.zoom_meeting_id
+      at: iso(e.created_at), inscrits: e.inscrits, lienPret: !!(e.zoom_join_url || e.lien), zoom: !!e.zoom_meeting_id
     }));
   }
 
@@ -187,11 +188,11 @@ function createApp({ db, config = {} }) {
     const MOD = {}; modRows.forEach(m => { MOD[m.key] = m; });
     const st = k => (MOD[k] && MOD[k].statut) || '';
 
-    const profs = await db.query(`SELECT p.*, c.email AS c_email, c.tel AS c_tel FROM profiles p LEFT JOIN contacts c ON c.user_id = p.user_id ORDER BY p.updated_at DESC`);
+    const profs = await db.query(`SELECT p.*, c.email AS c_email, c.tel AS c_tel, u.demo FROM profiles p LEFT JOIN contacts c ON c.user_id = p.user_id LEFT JOIN users u ON u.id = p.user_id ORDER BY p.updated_at DESC`);
     const names = {}; profs.forEach(p => { names[p.user_id] = p.nom; });
     const members = profs.filter(p => (p.visible || p.user_id === uid) && (admin || p.user_id === uid || st('membre:' + p.user_id) !== 'masque')).map(p => ({
       uid: p.user_id, nom: p.nom, metier: p.metier, ville: p.ville, province: p.province, pays: p.pays, skills: p.skills, dispo: p.dispo, type: p.profil_type,
-      photo: p.photo_id || '', joined: iso(p.joined_at), at: iso(p.updated_at), visible: p.visible, isMe: p.user_id === uid,
+      photo: p.photo_id || '', joined: iso(p.joined_at), at: iso(p.updated_at), visible: p.visible, isMe: p.user_id === uid, demo: !!p.demo,
       email: uid && p.partage ? p.c_email : '', tel: uid && p.partage ? p.c_tel : ''
     })).filter(m => m.visible || m.isMe);
 
@@ -233,12 +234,16 @@ function createApp({ db, config = {} }) {
 
     // Équipe d'accompagnement publique de chaque projet (mentors et personnes ressources actifs, profils visibles)
     const visibleUids = new Set(members.filter(m => m.visible).map(m => m.uid));
-    const equipes = (await db.query(`SELECT project_id, user_id, role FROM project_roles WHERE statut = 'actif' AND role IN ('mentor', 'ressource') ORDER BY created_at`))
-      .filter(r => visibleUids.has(r.user_id)).map(r => ({ projet: r.project_id, uid: r.user_id, role: r.role }));
+    const equipes = (await db.query(`SELECT project_id, user_id, role, created_at FROM project_roles WHERE statut = 'actif' AND role IN ('mentor', 'ressource') ORDER BY created_at`))
+      .filter(r => visibleUids.has(r.user_id)).map(r => ({ projet: r.project_id, uid: r.user_id, role: r.role, at: iso(r.created_at) }));
     equipes.forEach(r => { if (names[r.uid]) authorNames[r.uid] = names[r.uid]; });
+    // Abonnements : nombre d'abonnés par membre visible, et membres suivis par le visiteur
+    const abonnes = {};
+    (await db.query('SELECT followed_id, COUNT(*)::int AS n FROM follows GROUP BY followed_id')).forEach(r => { if (visibleUids.has(r.followed_id)) abonnes[r.followed_id] = r.n; });
+    const follows = uid ? (await db.query('SELECT followed_id FROM follows WHERE follower_id = $1 ORDER BY at DESC', [uid])).map(r => r.followed_id) : [];
     const events = await eventsList(uid, admin);
     const visibleEv = new Set(events.filter(e => e.publie || admin).map(e => e.id));
-    res.json({ me, profile, contact, mySubs, evReg, myVotes, events, equipes, scrutins: await scrutinsList(uid, admin), members, contributions: contributions.filter(c => visibleEv.has(c.ev) || c.uid === uid), links, engagements, moderation, names: authorNames, projects: await projectsList() });
+    res.json({ me, profile, contact, mySubs, evReg, myVotes, events, equipes, abonnes, follows, scrutins: await scrutinsList(uid, admin), members, contributions: contributions.filter(c => visibleEv.has(c.ev) || c.uid === uid), links, engagements, moderation, names: authorNames, projects: await projectsList() });
   }));
 
   // ---------- Comptes ----------
@@ -477,6 +482,39 @@ function createApp({ db, config = {} }) {
     if (!texte) fail(400, 'Votre réponse est vide.');
     await db.query('INSERT INTO submission_responses (id, submission_id, user_id, texte) VALUES ($1,$2,$3,$4)', [newId(), s.id, req.user.id, texte]);
     res.status(201).json({ ok: true });
+  }));
+
+  // ---------- Abonnements aux activités d'un membre ----------
+  app.post('/api/follows/:uid', wrap(async (req, res) => {
+    needUser(req);
+    const target = str(req.params.uid, 80);
+    if (target === req.user.id) fail(400, 'Vous ne pouvez pas vous suivre vous-même.');
+    const p = await db.one('SELECT visible FROM profiles WHERE user_id = $1', [target]);
+    const m = await db.one('SELECT statut FROM moderation WHERE key = $1', ['membre:' + target]);
+    if (!p || !p.visible || (m && m.statut === 'masque')) fail(404, 'Membre introuvable.');
+    const n = await db.one('SELECT COUNT(*)::int AS n FROM follows WHERE follower_id = $1', [req.user.id]);
+    if (n.n >= 500) fail(409, 'Vous suivez déjà 500 membres.');
+    await db.query('INSERT INTO follows (follower_id, followed_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [req.user.id, target]);
+    res.json({ ok: true });
+  }));
+  app.delete('/api/follows/:uid', wrap(async (req, res) => {
+    needUser(req);
+    await db.query('DELETE FROM follows WHERE follower_id = $1 AND followed_id = $2', [req.user.id, req.params.uid]);
+    res.json({ ok: true });
+  }));
+
+  // ---------- Données de démonstration (profils fictifs) ----------
+  app.post('/api/admin/demo', wrap(async (req, res) => {
+    needAdmin(req);
+    const r = await demo.seedDemo(db, req.user.id);
+    await db.query('INSERT INTO moderation_log (key, statut, admin_id) VALUES ($1, $2, $3)', ['demo:donnees', 'demo_cree', req.user.id]);
+    res.status(201).json(r);
+  }));
+  app.delete('/api/admin/demo', wrap(async (req, res) => {
+    needAdmin(req);
+    const r = await demo.purgeDemo(db);
+    await db.query('INSERT INTO moderation_log (key, statut, admin_id) VALUES ($1, $2, $3)', ['demo:donnees', 'demo_supprime', req.user.id]);
+    res.json(r);
   }));
 
   // ---------- Votes de la communauté ----------
@@ -940,7 +978,7 @@ function createApp({ db, config = {} }) {
         (SELECT COUNT(*) FROM zoom_participants z WHERE z.event_id = e.id)::int AS connexions,
         (SELECT COUNT(*) FROM zoom_participants z WHERE z.event_id = e.id AND z.left_at IS NULL)::int AS en_ligne
       FROM events e`)).forEach(e => { evStats[e.id] = { inscrits: e.inscrits, demandes: e.demandes, demandeurs: e.demandeurs, connexions: e.connexions, enLigne: e.en_ligne, zoom: e.zoom_meeting_id || '', lien: e.lien, startUrl: e.zoom_start_url || '' }; });
-    res.json({ roles: await rolesData('TRUE', []), evStats, zoom: { api: zoom.configured(), webhook: zoom.webhookConfigured() }, subs, contacts, props, profils, journal, dons: { ...dons, total: Number(dons.total) }, donsListe, comptes: users.n, payments: paymentStatus() });
+    res.json({ demo: await demo.demoCount(db), roles: await rolesData('TRUE', []), evStats, zoom: { api: zoom.configured(), webhook: zoom.webhookConfigured() }, subs, contacts, props, profils, journal, dons: { ...dons, total: Number(dons.total) }, donsListe, comptes: users.n, payments: paymentStatus() });
   }));
 
   async function applyProjectDecision(subId, statut) {

@@ -262,3 +262,13 @@ CREATE TABLE IF NOT EXISTS scrutin_votes (
   at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (scrutin_id, user_id)
 );
+-- Abonnements : un membre suit les activités d'un autre membre
+CREATE TABLE IF NOT EXISTS follows (
+  follower_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  followed_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (follower_id, followed_id)
+);
+CREATE INDEX IF NOT EXISTS follows_followed ON follows(followed_id);
+-- Comptes fictifs de démonstration (supprimables d'un coup depuis l'administration)
+ALTER TABLE users ADD COLUMN IF NOT EXISTS demo BOOLEAN NOT NULL DEFAULT false;

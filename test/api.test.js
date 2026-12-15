@@ -445,3 +445,47 @@ test('vote de la communauté sur une sélection de projets', async () => {
   pub = (await client()('GET', '/api/bootstrap')).body.scrutins.find(s => s.id === id);
   assert.equal(pub.etat, 'clos'); assert.deepEqual(pub.resultats, { manioc: 0, biblio: 2, api: 0 }); assert.equal(pub.gagnant, 'biblio');
 });
+
+test('suivre les activités d\'un membre', async () => {
+  const a = client(), b = client(), cache = client();
+  await a('POST', '/api/auth/register', { email: 'f-a@exemple.ga', password: PWD }); await a('PUT', '/api/profile', { ...PROFILE, nom: 'Alice Suiveuse' });
+  await b('POST', '/api/auth/register', { email: 'f-b@exemple.ga', password: PWD }); await b('PUT', '/api/profile', { ...PROFILE, nom: 'Bruno Suivi' });
+  await cache('POST', '/api/auth/register', { email: 'f-c@exemple.ga', password: PWD }); await cache('PUT', '/api/profile', { ...PROFILE, nom: 'Caché', visible: false });
+  const ida = (await a('GET', '/api/bootstrap')).body.me.id, idb = (await b('GET', '/api/bootstrap')).body.me.id, idc = (await cache('GET', '/api/bootstrap')).body.me.id;
+  assert.equal((await client()('POST', '/api/follows/' + idb)).status, 401);
+  assert.equal((await a('POST', '/api/follows/' + ida)).status, 400);
+  assert.equal((await a('POST', '/api/follows/' + idc)).status, 404);
+  assert.equal((await a('POST', '/api/follows/' + idb)).status, 200);
+  assert.equal((await a('POST', '/api/follows/' + idb)).status, 200); // sans doublon
+  let boot = (await a('GET', '/api/bootstrap')).body;
+  assert.deepEqual(boot.follows, [idb]); assert.equal(boot.abonnes[idb], 1);
+  assert.equal((await client()('GET', '/api/bootstrap')).body.abonnes[idb], 1);
+  assert.equal((await a('DELETE', '/api/follows/' + idb)).status, 200);
+  boot = (await a('GET', '/api/bootstrap')).body;
+  assert.deepEqual(boot.follows, []); assert.equal(boot.abonnes[idb], undefined);
+});
+
+test('données de démonstration : création puis suppression complète, sans toucher aux vraies données', async () => {
+  const a = client(), m = client();
+  if ((await a('POST', '/api/auth/login', { email: 'admin@exemple.ga', password: PWD })).status !== 200) await a('POST', '/api/auth/register', { email: 'admin@exemple.ga', password: PWD });
+  await m('POST', '/api/auth/register', { email: 'demo-vrai@exemple.ga', password: PWD }); await m('PUT', '/api/profile', { ...PROFILE, nom: 'Vrai Membre' });
+  const avant = (await a('GET', '/api/bootstrap')).body;
+  const counts = async () => Object.fromEntries(await Promise.all(['users', 'profiles', 'events', 'projects', 'contributions', 'links', 'moderation', 'scrutins', 'follows', 'project_roles', 'suivis', 'project_docs', 'submissions', 'engagements'].map(async t => [t, (await db.one(`SELECT COUNT(*)::int AS n FROM ${t}`)).n])));
+  const c0 = await counts();
+  assert.equal((await m('POST', '/api/admin/demo')).status, 403);
+  const r = await a('POST', '/api/admin/demo');
+  assert.equal(r.status, 201); assert.equal(r.body.membres, 24);
+  assert.equal((await a('POST', '/api/admin/demo')).status, 409);
+  const pub = (await client()('GET', '/api/bootstrap')).body;
+  assert.equal(pub.members.filter(x => x.demo).length, 24);
+  assert.ok(pub.events.filter(e => e.publie).length >= avant.events.filter(e => e.publie).length + 4);
+  assert.ok(pub.scrutins.some(s => s.titre.startsWith('Vote de démonstration')));
+  assert.ok(Object.values(pub.abonnes).some(n => n >= 10));
+  assert.equal((await a('GET', '/api/admin')).body.demo, 24);
+  // Un compte fictif ne peut pas se connecter
+  assert.equal((await client()('POST', '/api/auth/login', { email: 'aicha.mboumba@demo.invalid', password: PWD })).status, 401);
+  const d = await a('DELETE', '/api/admin/demo');
+  assert.equal(d.status, 200); assert.equal(d.body.membres, 24);
+  assert.deepEqual(await counts(), c0);
+  assert.ok((await a('GET', '/api/bootstrap')).body.members.some(x => x.nom === 'Vrai Membre'));
+});
