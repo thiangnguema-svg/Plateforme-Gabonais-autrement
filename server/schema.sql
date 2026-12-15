@@ -219,3 +219,46 @@ CREATE TABLE IF NOT EXISTS suivis (
 CREATE INDEX IF NOT EXISTS project_roles_user ON project_roles(user_id);
 CREATE INDEX IF NOT EXISTS project_roles_benef ON project_roles(beneficiary_id);
 CREATE INDEX IF NOT EXISTS suivis_role ON suivis(role_id);
+-- Documents d'un projet (pièces jointes du porteur, réponses aux demandes de compléments, documents de l'équipe)
+-- Publics dès que le projet est publié ; avant, visibles du porteur et des administrateurs.
+CREATE TABLE IF NOT EXISTS project_docs (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  submission_id TEXT,
+  user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  titre TEXT NOT NULL DEFAULT '',
+  nom TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  taille INTEGER NOT NULL,
+  data BYTEA NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS project_docs_project ON project_docs(project_id);
+-- Réponses écrites du porteur aux demandes de compléments
+CREATE TABLE IF NOT EXISTS submission_responses (
+  id TEXT PRIMARY KEY,
+  submission_id TEXT NOT NULL REFERENCES submissions(id) ON DELETE CASCADE,
+  user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  texte TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Votes de la communauté sur une sélection de projets
+CREATE TABLE IF NOT EXISTS scrutins (
+  id TEXT PRIMARY KEY,
+  titre TEXT NOT NULL,
+  descr TEXT NOT NULL DEFAULT '',
+  projets JSONB NOT NULL DEFAULT '[]',
+  ouverture TIMESTAMPTZ NOT NULL,
+  cloture TIMESTAMPTZ NOT NULL,
+  anciens_seulement BOOLEAN NOT NULL DEFAULT true,
+  gagnant TEXT,
+  created_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS scrutin_votes (
+  scrutin_id TEXT NOT NULL REFERENCES scrutins(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  project_id TEXT NOT NULL,
+  at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (scrutin_id, user_id)
+);

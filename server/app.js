@@ -132,7 +132,37 @@ function createApp({ db, config = {} }) {
     const rows = await db.query(`SELECT p.id, p.data, p.base_collecte, p.base_donateurs, p.submission_id, p.position, p.created_at,
         COALESCE(SUM(d.amount) FILTER (WHERE d.status = 'paye'), 0) AS paye, COUNT(d.id) FILTER (WHERE d.status = 'paye') AS nb
       FROM projects p LEFT JOIN donations d ON d.project_id = p.id GROUP BY p.id ORDER BY p.position, p.created_at`);
-    return rows.map(r => ({ ...r.data, id: r.id, dyn: !!r.submission_id, collecte: Number(r.base_collecte) + Number(r.paye), donateurs: Number(r.base_donateurs) + Number(r.nb) }));
+    const docs = await db.query(`SELECT d.id, d.project_id, d.titre, d.nom, d.mime, d.taille, d.created_at FROM project_docs d JOIN projects p ON p.id = d.project_id ORDER BY d.created_at`);
+    return rows.map(r => ({ ...r.data, id: r.id, dyn: !!r.submission_id, collecte: Number(r.base_collecte) + Number(r.paye), donateurs: Number(r.base_donateurs) + Number(r.nb),
+      docs: docs.filter(d => d.project_id === r.id).map(fmtDoc) }));
+  }
+
+  const fmtDoc = d => ({ id: d.id, titre: d.titre, nom: d.nom, mime: d.mime, taille: d.taille, at: iso(d.created_at) });
+  async function subExtras(subIds) {
+    const out = {};
+    subIds.forEach(id => { out[id] = { docs: [], reponses: [] }; });
+    if (!subIds.length) return out;
+    const all = subIds.length > 50 ? null : subIds;
+    (await db.query(`SELECT id, project_id, submission_id, titre, nom, mime, taille, created_at FROM project_docs WHERE submission_id IS NOT NULL ORDER BY created_at`))
+      .forEach(d => { if (out[d.submission_id] && (!all || all.includes(d.submission_id))) out[d.submission_id].docs.push(fmtDoc(d)); });
+    (await db.query('SELECT submission_id, texte, created_at FROM submission_responses ORDER BY created_at'))
+      .forEach(r => { if (out[r.submission_id]) out[r.submission_id].reponses.push({ texte: r.texte, at: iso(r.created_at) }); });
+    return out;
+  }
+
+  // Votes de la communauté : résultats visibles après la clôture (et en direct pour les administrateurs)
+  async function scrutinsList(uid, admin) {
+    const rows = await db.query('SELECT * FROM scrutins ORDER BY ouverture DESC');
+    if (!rows.length) return [];
+    const votes = await db.query('SELECT scrutin_id, user_id, project_id FROM scrutin_votes');
+    const now = Date.now();
+    return rows.map(sc => {
+      const v = votes.filter(x => x.scrutin_id === sc.id), etat = now < new Date(sc.ouverture).getTime() ? 'a_venir' : now < new Date(sc.cloture).getTime() ? 'ouvert' : 'clos';
+      const res = {}; sc.projets.forEach(p => { res[p] = 0; }); v.forEach(x => { if (x.project_id in res) res[x.project_id]++; });
+      const mine = uid ? v.find(x => x.user_id === uid) : null;
+      return { id: sc.id, titre: sc.titre, desc: sc.descr, projets: sc.projets, ouverture: iso(sc.ouverture), cloture: iso(sc.cloture), anciens: sc.anciens_seulement,
+        etat, participants: v.length, gagnant: sc.gagnant || '', resultats: (etat === 'clos' || admin) ? res : null, monVote: mine ? mine.project_id : '' };
+    });
   }
 
   // Événements publiés : exemples de départ, ou propositions approuvées par un administrateur
@@ -188,9 +218,11 @@ function createApp({ db, config = {} }) {
       if (p) profile = { type: p.profil_type, nom: p.nom, metier: p.metier, ville: p.ville, province: p.province, pays: p.pays, skills: p.skills, dispo: p.dispo, visible: p.visible, partage: p.partage, photo: p.photo_id || '', joined: iso(p.joined_at) };
       const c = await db.one('SELECT * FROM contacts WHERE user_id = $1', [uid]);
       if (c) contact = { email: c.email, tel: c.tel, quartier: c.quartier, gps: c.gps_lat != null ? { lat: c.gps_lat, lng: c.gps_lng } : null };
-      mySubs = (await db.query('SELECT * FROM submissions WHERE user_id = $1 ORDER BY created_at', [uid])).map(s => {
+      const mine = await db.query('SELECT * FROM submissions WHERE user_id = $1 ORDER BY created_at', [uid]);
+      const ex = await subExtras(mine.map(s => s.id));
+      mySubs = mine.map(s => {
         const m = MOD['projet:' + s.id];
-        return { id: s.id, titre: s.titre, at: iso(s.created_at), statut: m ? m.statut : '', note: m ? m.note : '' };
+        return { id: s.id, titre: s.titre, at: iso(s.created_at), statut: m ? m.statut : '', note: m ? m.note : '', decision: m ? iso(m.at) : '', ...ex[s.id] };
       });
       evReg = (await db.query('SELECT event_id FROM event_registrations WHERE user_id = $1', [uid])).map(r => r.event_id);
     }
@@ -206,7 +238,7 @@ function createApp({ db, config = {} }) {
     equipes.forEach(r => { if (names[r.uid]) authorNames[r.uid] = names[r.uid]; });
     const events = await eventsList(uid, admin);
     const visibleEv = new Set(events.filter(e => e.publie || admin).map(e => e.id));
-    res.json({ me, profile, contact, mySubs, evReg, myVotes, events, equipes, members, contributions: contributions.filter(c => visibleEv.has(c.ev) || c.uid === uid), links, engagements, moderation, names: authorNames, projects: await projectsList() });
+    res.json({ me, profile, contact, mySubs, evReg, myVotes, events, equipes, scrutins: await scrutinsList(uid, admin), members, contributions: contributions.filter(c => visibleEv.has(c.ev) || c.uid === uid), links, engagements, moderation, names: authorNames, projects: await projectsList() });
   }));
 
   // ---------- Comptes ----------
@@ -376,6 +408,137 @@ function createApp({ db, config = {} }) {
     res.status(201).json({ id });
   }));
 
+
+  // ---------- Documents des projets ----------
+  const DOC_TYPES = { pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp',
+    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', odt: 'application/vnd.oasis.opendocument.text', ods: 'application/vnd.oasis.opendocument.spreadsheet' };
+  // Type réel du fichier d'après son contenu (et non son nom)
+  function docType(buf, nom) {
+    const ext = (String(nom).toLowerCase().match(/\.([a-z0-9]+)$/) || [])[1] || '';
+    if (buf.slice(0, 5).toString() === '%PDF-') return 'application/pdf';
+    const img = imageType(buf);
+    if (img) return img;
+    if (buf.length > 4 && buf[0] === 0x50 && buf[1] === 0x4B && buf[2] === 0x03 && buf[3] === 0x04 && ['docx', 'xlsx', 'pptx', 'odt', 'ods'].includes(ext)) return DOC_TYPES[ext];
+    return null;
+  }
+  // Qui peut joindre un document à un projet : le porteur (sur son projet soumis) ou un administrateur
+  async function docTarget(req, pid) {
+    needUser(req);
+    let sub = null;
+    if (pid.startsWith('c-')) sub = await db.one('SELECT id, user_id FROM submissions WHERE id = $1', [pid.slice(2)]);
+    if (req.isAdmin) {
+      if (!sub && !(await db.one('SELECT id FROM projects WHERE id = $1', [pid]))) fail(404, 'Projet introuvable.');
+    } else if (!sub || sub.user_id !== req.user.id) fail(403, 'Seul le porteur du projet ou l\'équipe peut y joindre des documents.');
+    if (sub && !req.isAdmin) {
+      const m = await db.one('SELECT statut FROM moderation WHERE key = $1', ['projet:' + sub.id]);
+      if (m && m.statut === 'refuse') fail(409, 'Ce projet a été refusé : il ne peut plus recevoir de documents.');
+    }
+    return sub;
+  }
+  app.post('/api/projets/:pid/documents', express.raw({ type: () => true, limit: '5mb' }), wrap(async (req, res) => {
+    const pid = str(req.params.pid, 90), sub = await docTarget(req, pid);
+    if (!Buffer.isBuffer(req.body) || !req.body.length) fail(400, 'Fichier manquant.');
+    const nom = str(req.query.nom, 140).replace(/[\\/\r\n"]/g, '_') || 'document';
+    const mime = docType(req.body, nom);
+    if (!mime) fail(415, 'Format non accepté. Envoyez un PDF, une image (JPG, PNG, WebP) ou un document Word, Excel, PowerPoint ou OpenOffice.');
+    const n = await db.one('SELECT COUNT(*)::int AS n FROM project_docs WHERE project_id = $1', [pid]);
+    if (n.n >= 20) fail(409, 'Ce projet a déjà 20 documents. Supprimez-en un avant d\'en ajouter.');
+    const id = crypto.randomBytes(16).toString('hex');
+    await db.query('INSERT INTO project_docs (id, project_id, submission_id, user_id, titre, nom, mime, taille, data) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)',
+      [id, pid, sub ? sub.id : null, req.user.id, str(req.query.titre, 140) || nom.replace(/\.[a-z0-9]+$/i, ''), nom, mime, req.body.length, req.body]);
+    res.status(201).json({ id });
+  }));
+  app.get('/api/documents/:id', wrap(async (req, res) => {
+    if (!/^[0-9a-f]{32}$/.test(req.params.id)) fail(404, 'Document introuvable.');
+    const d = await db.one('SELECT d.*, (SELECT 1 FROM projects p WHERE p.id = d.project_id) AS publie, s.user_id AS porteur FROM project_docs d LEFT JOIN submissions s ON s.id = d.submission_id WHERE d.id = $1', [req.params.id]);
+    if (!d || !(d.publie || req.isAdmin || (req.user && (req.user.id === d.porteur || req.user.id === d.user_id)))) fail(404, 'Document introuvable.');
+    const inline = d.mime === 'application/pdf' || d.mime.startsWith('image/');
+    res.set({ 'Content-Type': d.mime, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': d.publie ? 'public, max-age=3600' : 'private, no-store',
+      'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(d.nom)}` });
+    res.send(Buffer.from(d.data));
+  }));
+  app.delete('/api/documents/:id', wrap(async (req, res) => {
+    needUser(req);
+    const d = await db.one('SELECT d.id, d.user_id, s.user_id AS porteur FROM project_docs d LEFT JOIN submissions s ON s.id = d.submission_id WHERE d.id = $1', [req.params.id]);
+    if (!d || !(req.isAdmin || d.user_id === req.user.id || d.porteur === req.user.id)) fail(404, 'Document introuvable.');
+    await db.query('DELETE FROM project_docs WHERE id = $1', [d.id]);
+    if (req.isAdmin && d.user_id !== req.user.id) await db.query('INSERT INTO moderation_log (key, statut, admin_id) VALUES ($1, $2, $3)', ['doc:' + d.id, 'doc_retire', req.user.id]);
+    res.json({ ok: true });
+  }));
+  // Réponse écrite du porteur à une demande de compléments
+  app.post('/api/submissions/:id/reponse', json, wrap(async (req, res) => {
+    needUser(req);
+    const s = await db.one('SELECT id, user_id FROM submissions WHERE id = $1', [req.params.id]);
+    if (!s || s.user_id !== req.user.id) fail(404, 'Projet introuvable.');
+    const m = await db.one('SELECT statut FROM moderation WHERE key = $1', ['projet:' + s.id]);
+    if (m && m.statut === 'refuse') fail(409, 'Ce projet a été refusé.');
+    const texte = str(req.body.texte, 3000);
+    if (!texte) fail(400, 'Votre réponse est vide.');
+    await db.query('INSERT INTO submission_responses (id, submission_id, user_id, texte) VALUES ($1,$2,$3,$4)', [newId(), s.id, req.user.id, texte]);
+    res.status(201).json({ ok: true });
+  }));
+
+  // ---------- Votes de la communauté ----------
+  app.post('/api/scrutins/:id/vote', json, wrap(async (req, res) => {
+    await needProfile(req, 'Créez votre profil de membre pour voter.');
+    const sc = await db.one('SELECT * FROM scrutins WHERE id = $1', [req.params.id]);
+    if (!sc) fail(404, 'Vote introuvable.');
+    const now = Date.now();
+    if (now < new Date(sc.ouverture).getTime()) fail(409, 'Le vote n\'est pas encore ouvert.');
+    if (now >= new Date(sc.cloture).getTime()) fail(409, 'Le vote est clos.');
+    const projet = str(req.body.projet, 90);
+    if (!sc.projets.includes(projet)) fail(400, 'Ce projet ne fait pas partie de la sélection.');
+    const m = await db.one('SELECT statut FROM moderation WHERE key = $1', ['membre:' + req.user.id]);
+    if (m && m.statut === 'masque') fail(403, 'Votre profil a été masqué par l\'équipe : vous ne pouvez pas voter.');
+    if (sc.anciens_seulement) {
+      const u = await db.one('SELECT created_at FROM users WHERE id = $1', [req.user.id]);
+      if (new Date(u.created_at) > new Date(sc.ouverture)) fail(403, 'Ce vote est réservé aux membres inscrits avant son ouverture.');
+    }
+    await db.query(`INSERT INTO scrutin_votes (scrutin_id, user_id, project_id) VALUES ($1,$2,$3)
+      ON CONFLICT (scrutin_id, user_id) DO UPDATE SET project_id = $3, at = now()`, [sc.id, req.user.id, projet]);
+    res.json({ ok: true });
+  }));
+  app.post('/api/admin/scrutins', json, wrap(async (req, res) => {
+    needAdmin(req);
+    const b = req.body || {}, titre = str(b.titre, 140);
+    if (!titre) fail(400, 'Donnez un titre au vote.');
+    const projets = [...new Set(Array.isArray(b.projets) ? b.projets.map(x => str(x, 90)) : [])];
+    if (projets.length < 2 || projets.length > 12) fail(400, 'Choisissez entre 2 et 12 projets.');
+    for (const p of projets) if (!(await db.one('SELECT id FROM projects WHERE id = $1', [p]))) fail(404, 'Projet introuvable.');
+    const ouverture = b.ouverture ? new Date(b.ouverture) : new Date(), cloture = new Date(b.cloture);
+    if (isNaN(ouverture) || isNaN(cloture)) fail(400, 'Dates invalides.');
+    if (cloture <= ouverture || cloture <= new Date()) fail(400, 'La clôture doit être après l\'ouverture et dans le futur.');
+    const id = newId();
+    await db.query('INSERT INTO scrutins (id, titre, descr, projets, ouverture, cloture, anciens_seulement, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+      [id, titre, str(b.desc, 2000), JSON.stringify(projets), ouverture.toISOString(), cloture.toISOString(), b.anciens !== false, req.user.id]);
+    await db.query('INSERT INTO moderation_log (key, statut, admin_id) VALUES ($1, $2, $3)', ['scrutin:' + id, 'vote_ouvert', req.user.id]);
+    res.status(201).json({ id });
+  }));
+  app.put('/api/admin/scrutins/:id', json, wrap(async (req, res) => {
+    needAdmin(req);
+    const sc = await db.one('SELECT * FROM scrutins WHERE id = $1', [req.params.id]);
+    if (!sc) fail(404, 'Vote introuvable.');
+    const b = req.body || {};
+    if (b.action === 'cloturer') {
+      await db.query('UPDATE scrutins SET cloture = now() WHERE id = $1 AND cloture > now()', [sc.id]);
+      await db.query('INSERT INTO moderation_log (key, statut, admin_id) VALUES ($1, $2, $3)', ['scrutin:' + sc.id, 'vote_clos', req.user.id]);
+    } else if ('gagnant' in b) {
+      const g = str(b.gagnant, 90);
+      if (new Date(sc.cloture) > new Date()) fail(409, 'Clôturez le vote avant de désigner le projet retenu.');
+      if (g && !sc.projets.includes(g)) fail(400, 'Ce projet ne fait pas partie de la sélection.');
+      await db.query('UPDATE scrutins SET gagnant = $2 WHERE id = $1', [sc.id, g || null]);
+      await db.query('INSERT INTO moderation_log (key, statut, admin_id) VALUES ($1, $2, $3)', ['scrutin:' + sc.id, g ? 'vote_gagnant' : 'annule', req.user.id]);
+    } else fail(400, 'Action inconnue.');
+    res.json({ ok: true });
+  }));
+  app.delete('/api/admin/scrutins/:id', wrap(async (req, res) => {
+    needAdmin(req);
+    const r = await db.query('DELETE FROM scrutins WHERE id = $1 RETURNING id', [req.params.id]);
+    if (!r.length) fail(404, 'Vote introuvable.');
+    await db.query('INSERT INTO moderation_log (key, statut, admin_id) VALUES ($1, $2, $3)', ['scrutin:' + req.params.id, 'vote_supprime', req.user.id]);
+    res.json({ ok: true });
+  }));
 
   // ---------- Rôles sur les projets et suivi de l'accompagnement ----------
   const DAY = 864e5;
@@ -750,8 +913,10 @@ function createApp({ db, config = {} }) {
   // ---------- Administration ----------
   app.get('/api/admin', wrap(async (req, res) => {
     needAdmin(req);
-    const subs = (await db.query('SELECT * FROM submissions ORDER BY created_at DESC')).map(s => ({
-      id: s.id, uid: s.user_id, titre: s.titre, cat: s.cat, prov: s.province, montant: Number(s.montant), desc: s.descr, skills: s.skills, at: iso(s.created_at) }));
+    const subRows = await db.query('SELECT * FROM submissions ORDER BY created_at DESC');
+    const ex = await subExtras(subRows.map(s => s.id));
+    const subs = subRows.map(s => ({
+      id: s.id, uid: s.user_id, titre: s.titre, cat: s.cat, prov: s.province, montant: Number(s.montant), desc: s.descr, skills: s.skills, at: iso(s.created_at), ...ex[s.id] }));
     const contacts = {};
     (await db.query('SELECT u.id AS uid, u.email AS account_email, c.email, c.tel, c.quartier, c.gps_lat, c.gps_lng FROM users u LEFT JOIN contacts c ON c.user_id = u.id')).forEach(c => {
       contacts[c.uid] = { email: c.email || c.account_email, tel: c.tel || '', quartier: c.quartier || '', gps: c.gps_lat != null ? { lat: c.gps_lat, lng: c.gps_lng } : null };

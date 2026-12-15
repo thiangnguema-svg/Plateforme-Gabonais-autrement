@@ -2,6 +2,7 @@
 'use strict';
 
 /* ---------- Contenus (chargés depuis /api/content) ---------- */
+let SCRUTINS = [];
 let PROVINCES = [], DISPO = {}, ROLES = {}, FREQUENCES = {}, PROFIL_TYPES = {}, EQUIPES = [], EVENTS = [], EVENT_TYPES = [], MEDIA = [], DOCS = [], DATA = [], CONTRIB_TYPES = [], NEWS_CATS = [];
 let CONFIG = { paymentLive: false, mailConfigured: false };
 let PROJECTS = [];
@@ -99,6 +100,7 @@ function pcard(p){
     <div class="pimg" style="background:var(--${p.tint || 'blue-soft'});color:var(--fg)">${ico(CATICO[p.cat]||'heart',48,1.4)}<span class="pill">${esc(lieu(p))}</span></div>
     <div class="pbody">
       <p class="eyebrow">${esc(p.cat)}${p.exemple ? ' · exemple' : ''}</p>
+      ${choisi(p.id) ? '<span class="chip ok" style="font-weight:700;align-self:flex-start">Choisi par la communauté</span>' : ''}
       ${p.statut ? `<span class="chip yellow" style="font-weight:600;align-self:flex-start">${esc(p.statut)}</span>` : ''}
       <h3>${esc(p.titre)}</h3>
       <p class="muted small">${esc(p.resume)}</p>
@@ -134,7 +136,8 @@ function vAccueil(){
   const f = PROJECTS[0];
   const total = PROJECTS.reduce((s,p) => s + p.collecte, 0);
   const provs = new Set(MEMBERS.map(m => m.province).filter(p => p !== 'Diaspora')).size;
-  return `
+  const live = scLive()[0];
+  return `${live ? `<div class="wrap" style="padding-top:18px"><div class="band" style="padding:18px 22px;border-radius:18px"><p style="flex:1 1 300px"><strong>Vote en cours : ${esc(live.titre)}</strong> <span style="color:var(--ink-band-muted)">· ${live.projets.length} projets · clôture le ${esc(dtCourt(live.cloture))}</span></p><a class="btn yellow" href="#projets" data-act="vote">${live.monVote ? 'Voir mon vote' : 'Voter'}</a></div></div>` : ''}
   <section class="hero"><div class="wrap hero-in">
     <div class="hero-txt">
       <span class="tag-y">Plateforme citoyenne · 9 provinces et la diaspora</span>
@@ -266,6 +269,7 @@ function vProjets(){
       <label class="field" style="flex:2 1 240px">Rechercher<input id="pq" type="search" placeholder="Titre, ville, besoin…" value="${esc(S.q)}"></label>
       <label class="field" style="flex:1 1 180px">Province<select id="pprov"><option value="">Toutes</option>${PROVINCES.map(p => `<option ${S.prov===p.n?'selected':''}>${p.n}</option>`).join('')}</select></label>
     </div>
+    <div id="votesBox">${votesSection()}</div>
     <div class="tabs" style="margin-top:16px" role="group" aria-label="Thème">${cats.map(c => `<button class="tab" data-act="pcat" data-v="${esc(c)}" aria-pressed="${S.cat===c}">${esc(c)}</button>`).join('')}</div>
     <div id="plist" style="margin-top:24px"></div>
     <section id="proposer" class="panel" style="margin-block:56px 88px;padding:28px;border-radius:22px">
@@ -302,7 +306,18 @@ function renderMySubs(){
   if(!list.length || !ST.uid){ el.innerHTML = ''; return; }
   el.innerHTML = `<h3 style="font-size:20px;margin-top:28px">Mes projets soumis</h3><div style="display:flex;flex-direction:column;gap:10px;margin-top:12px">${list.slice().reverse().map(s => {
     const d = SUB_STATUTS[s.statut];
-    return `<div class="panel" style="padding:16px;display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center"><div style="min-width:0;flex:1 1 260px"><strong>${esc(s.titre)}</strong><p class="tiny muted" style="margin-top:2px">Envoyé ${esc(when(s.at))}${s.note ? ` · Note de l'équipe : ${esc(s.note)}` : ''}</p></div><div style="display:flex;gap:12px;align-items:center">${d ? `<span class="chip ${d[1]}" style="font-weight:600">${d[0]}</span>` : `<span class="chip" style="font-weight:600;background:var(--blue-soft);color:var(--blue-ink)">En attente de vérification</span>`}${s.statut === 'approuve' ? `<a class="link" href="#projet-c-${esc(s.id)}">Voir la fiche</a>` : ''}</div></div>`; }).join('')}</div>`;
+    const rep = (s.reponses || []).slice(-1)[0], answered = rep && (!s.decision || rep.at > s.decision);
+    return `<div class="panel" style="padding:16px;display:flex;flex-direction:column;gap:10px"><div style="display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center"><div style="min-width:0;flex:1 1 260px"><strong>${esc(s.titre)}</strong><p class="tiny muted" style="margin-top:2px">Envoyé ${esc(when(s.at))}</p></div><div style="display:flex;gap:12px;align-items:center">${d ? `<span class="chip ${d[1]}" style="font-weight:600">${s.statut === 'complements' && answered ? 'Réponse envoyée' : d[0]}</span>` : `<span class="chip" style="font-weight:600;background:var(--blue-soft);color:var(--blue-ink)">En attente de vérification</span>`}${s.statut === 'approuve' ? `<a class="link" href="#projet-c-${esc(s.id)}">Voir la fiche</a>` : ''}</div></div>
+      ${s.note ? `<p class="small" style="background:var(--yellow-soft);border-radius:10px;padding:10px 12px"><strong>Note de l'équipe :</strong> ${esc(s.note)}</p>` : ''}
+      ${(s.reponses || []).length ? `<div class="small" style="display:flex;flex-direction:column;gap:6px">${s.reponses.map(r => `<p style="white-space:pre-line;background:var(--surface-2);border-radius:10px;padding:10px 12px"><span class="tiny muted" style="display:block">Votre réponse · ${esc(when(r.at))}</span>${esc(r.texte)}</p>`).join('')}</div>` : ''}
+      ${(s.docs || []).length ? `<div><p class="small" style="font-weight:700;margin-bottom:6px">Documents joints (${s.docs.length})${s.statut === 'approuve' ? ' · visibles de tous sur la fiche du projet' : ' · publiés avec le projet'}</p>${docList(s.docs, true)}</div>` : ''}
+      ${s.statut !== 'refuse' ? `<details data-k="subrep-${esc(s.id)}" ${s.statut === 'complements' && !answered ? 'open' : ''}><summary class="small" style="cursor:pointer;font-weight:600;color:var(--blue)">${s.statut === 'complements' ? 'Répondre à la demande de compléments' : 'Ajouter des documents ou un message'}</summary>
+        <form data-form="subrep" data-id="${esc(s.id)}" style="display:flex;flex-direction:column;gap:10px;margin-top:10px">
+          <label class="field">Votre réponse à l'équipe <span class="hint">facultatif si vous joignez des documents</span><textarea id="srTxt-${esc(s.id)}" rows="3" maxlength="3000" placeholder="Précisions, budget détaillé, calendrier…"></textarea></label>
+          <label class="field">Documents <span class="hint">PDF, images, Word, Excel, PowerPoint · 5 Mo maximum par fichier · ils seront publics sur la fiche du projet une fois celui-ci publié</span><input id="srFiles-${esc(s.id)}" type="file" multiple accept="${DOC_ACCEPT}"></label>
+          <button class="btn primary" type="submit" style="align-self:flex-start">Envoyer</button>
+        </form></details>` : ''}
+    </div>`; }).join('')}</div>`;
 }
 
 function projetDetails(p){
@@ -330,7 +345,7 @@ function vProjet(id){
     <p class="small muted" style="padding-top:24px"><a href="#accueil" style="text-decoration:none">Accueil</a> / <a href="#projets" style="text-decoration:none">Projets</a> / <span style="color:var(--fg)">${esc(p.titre)}</span></p>
     <div class="split" style="padding-top:20px">
       <div class="main">
-        <div class="chips"><span class="chip green" style="font-weight:600">${esc(p.cat)}</span><span class="chip" style="font-weight:600">${ico('pin',14,2)} ${esc(lieu(p))}</span>${p.statut ? `<span class="chip yellow" style="font-weight:600">${esc(p.statut)}</span>` : `<span class="chip" style="background:var(--fg);color:var(--bg);font-weight:600">${ico('check',14,2.4)} Projet vérifié</span>`}${p.exemple ? '<span class="chip red" style="font-weight:600">Projet d\'exemple</span>' : ''}</div>
+        <div class="chips"><span class="chip green" style="font-weight:600">${esc(p.cat)}</span><span class="chip" style="font-weight:600">${ico('pin',14,2)} ${esc(lieu(p))}</span>${p.statut ? `<span class="chip yellow" style="font-weight:600">${esc(p.statut)}</span>` : `<span class="chip" style="background:var(--fg);color:var(--bg);font-weight:600">${ico('check',14,2.4)} Projet vérifié</span>`}${p.exemple ? '<span class="chip red" style="font-weight:600">Projet d\'exemple</span>' : ''}${choisi(p.id) ? '<span class="chip ok" style="font-weight:700">Choisi par la communauté</span>' : ''}</div>
         <h1 style="font-size:clamp(30px,4.4vw,44px);margin-top:16px">${esc(p.titre)}</h1>
         <p class="muted" style="font-size:18px;margin-top:10px">Porté par ${esc(p.porteur)} · ${esc(p.benef)}</p>
         <div class="pimg" style="height:320px;border-radius:20px;margin-top:22px;background:var(--${p.tint || 'blue-soft'});color:var(--fg);justify-content:center;align-items:center">${ico(CATICO[p.cat]||'heart',96,1)}</div>
@@ -341,6 +356,7 @@ function vProjet(id){
           <p class="small muted" style="margin-top:10px">${esc(p.budgetNote || 'Fonds placés en séquestre et débloqués en 3 paliers, sur présentation des justificatifs.')}</p></section>
         ${(p.besoins || []).length ? `<section style="margin-top:32px"><h2 style="font-size:24px">Besoins d'accompagnement</h2><p class="muted" style="margin-top:6px">Les bénéficiaires recherchent des membres prêts à partager leurs compétences.</p>
           <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(230px,1fr));margin-top:16px">${p.besoins.map(b => `<div class="panel need"><strong>${esc(b.c)}</strong><p class="small muted" style="margin-top:4px">${esc(b.d)}</p><p class="tiny" style="margin-top:10px;font-weight:600;color:${b.s==='Pourvu'?'var(--muted)':'var(--green)'}">${b.s==='Pourvu'?'Pourvu':'Recherche en cours'}</p></div>`).join('')}</div></section>` : ''}
+        ${(p.docs || []).length || ST.admin || (ST.uid && p.porteurUid === ST.uid) ? `<section style="margin-top:32px"><h2 style="font-size:24px">Documents du projet</h2><p class="muted" style="margin-top:6px">Pièces publiées par le porteur ou l'équipe : budget, devis, statuts, photos…</p><div style="margin-top:14px" id="docsBox">${docsBoxHTML(p)}</div>${ST.admin || (ST.uid && p.porteurUid === ST.uid) ? docUploadForm(p.id, ST.admin ? 'Ajouter des documents (équipe)' : 'Ajouter des documents') : ''}</section>` : ''}
         ${p.maj ? `<section style="margin-top:32px"><h2 style="font-size:24px">Dernière mise à jour</h2><div class="panel" style="padding:20px;margin-top:14px"><p class="tiny muted">${esc(p.majDate || '')}</p><p style="margin-top:6px">${esc(p.maj)}</p></div>${p.source ? `<p class="tiny muted" style="margin-top:12px">Source : ${esc(p.source)}</p>` : ''}</section>` : ''}
       </div>
       <aside class="side">
@@ -532,6 +548,76 @@ function vReset(token){
     </form>
   </div>`;
 }
+/* ---------- Documents des projets ---------- */
+const docIco = m => m === 'application/pdf' ? 'PDF' : m.startsWith('image/') ? 'Image' : /word|opendocument\.text/.test(m) ? 'Texte' : /sheet/.test(m) ? 'Tableur' : /presentation/.test(m) ? 'Diapos' : 'Fichier';
+const kb = n => n >= 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' Mo' : Math.max(1, Math.round(n / 1024)) + ' Ko';
+function docList(docs, canDel){
+  if(!docs || !docs.length) return '';
+  return `<ul style="list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px">${docs.map(d => `<li class="panel" style="padding:12px 14px;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap"><span style="display:flex;gap:12px;align-items:center;min-width:0"><span class="fmt">${docIco(d.mime)}</span><span style="min-width:0"><a href="/api/documents/${esc(d.id)}" target="_blank" rel="noopener" style="font-weight:600;overflow-wrap:anywhere">${esc(d.titre || d.nom)}</a><span class="tiny muted" style="display:block">${esc(d.nom)} · ${kb(d.taille)} · ajouté ${esc(when(d.at))}</span></span></span>${canDel ? `<button class="del" data-act="docdel" data-v="${esc(d.id)}">Retirer</button>` : ''}</li>`).join('')}</ul>`;
+}
+const DOC_ACCEPT = '.pdf,.jpg,.jpeg,.png,.webp,.docx,.xlsx,.pptx,.odt,.ods';
+function docUploadForm(pid, label){
+  return `<form data-form="docs" data-pid="${esc(pid)}" style="display:flex;flex-direction:column;gap:10px;margin-top:12px">
+    <label class="field">${label || 'Ajouter des documents'} <span class="hint">PDF, images, Word, Excel, PowerPoint · 5 Mo maximum par fichier</span><input type="file" name="files" multiple accept="${DOC_ACCEPT}" required></label>
+    <button class="btn ghost" type="submit" style="align-self:flex-start">Envoyer les documents</button></form>`;
+}
+async function uploadDocs(pid, files){
+  let ok = 0;
+  for(const f of files){
+    if(f.size > 5 * 1048576){ toast(`« ${f.name} » dépasse 5 Mo : réduisez-le ou découpez-le.`); continue; }
+    await api('POST', `/api/projets/${encodeURIComponent(pid)}/documents?nom=${encodeURIComponent(f.name)}&titre=${encodeURIComponent(f.name.replace(/\.[^.]+$/, ''))}`, f, true);
+    ok++;
+  }
+  return ok;
+}
+
+const docsBoxHTML = p => (p.docs || []).length ? docList(p.docs, ST.admin || (ST.uid && p.porteurUid === ST.uid)) : '<p class="small muted">Aucun document pour l\'instant.</p>';
+/* ---------- Votes de la communauté ---------- */
+const scLive = () => SCRUTINS.filter(s => s.etat === 'ouvert');
+const choisi = pid => SCRUTINS.find(s => s.gagnant === pid);
+const dtCourt = iso => new Date(iso).toLocaleString('fr-FR', {timeZone:TZ, day:'numeric', month:'long', hour:'2-digit', minute:'2-digit'}).replace(':', ' h ');
+function scrutinCard(sc, admin){
+  const total = sc.resultats ? Object.values(sc.resultats).reduce((a,b) => a + b, 0) : 0;
+  const ETAT = {ouvert:['Vote ouvert','ok'], a_venir:['Bientôt ouvert','yellow'], clos:['Vote clos','']}[sc.etat];
+  const canVote = sc.etat === 'ouvert';
+  return `<article class="panel" style="padding:24px;border-radius:20px;${sc.etat === 'ouvert' ? 'border:2px solid var(--yellow)' : ''}">
+    <div style="display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:flex-start"><div style="min-width:0"><p class="eyebrow">Vote de la communauté</p><h2 style="font-size:26px;margin-top:6px">${esc(sc.titre)}</h2></div><span class="chip ${ETAT[1]}" style="font-weight:600">${ETAT[0]}</span></div>
+    ${sc.desc ? `<p class="muted" style="margin-top:8px;max-width:70ch;white-space:pre-line">${esc(sc.desc)}</p>` : ''}
+    <p class="small muted" style="margin-top:8px">${sc.etat === 'a_venir' ? `Ouverture le ${esc(dtCourt(sc.ouverture))} · ` : ''}${sc.etat === 'clos' ? `Clos le ${esc(dtCourt(sc.cloture))}` : `Clôture le ${esc(dtCourt(sc.cloture))}`} · ${sc.participants} votant${sc.participants > 1 ? 's' : ''}${sc.anciens ? ' · réservé aux membres inscrits avant l\'ouverture' : ''}</p>
+    ${sc.gagnant ? `<div class="notice" style="margin-top:14px">Projet retenu par la communauté : <strong>${esc((PROJECTS.find(p => p.id === sc.gagnant) || {}).titre || 'projet retiré')}</strong>. Il sera soutenu en priorité.</div>` : ''}
+    <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px;margin-top:16px">${sc.projets.map(pid => { const p = PROJECTS.find(x => x.id === pid); if(!p) return ''; const n = sc.resultats ? sc.resultats[pid] || 0 : null, mine = sc.monVote === pid, pc = total ? Math.round(n / total * 100) : 0;
+      return `<div class="panel" style="padding:16px;display:flex;flex-direction:column;gap:8px;${mine ? 'border:2px solid var(--blue)' : ''}${sc.gagnant === pid ? ';background:var(--yellow-soft)' : ''}">
+        <p class="eyebrow">${esc(p.cat)} · ${esc(lieu(p))}</p><a href="#projet-${esc(p.id)}" style="font-weight:700;font-size:17px">${esc(p.titre)}</a><p class="small muted">${esc(p.resume || '')}</p>
+        ${n != null ? `<div style="margin-top:auto"><div style="display:flex;justify-content:space-between" class="small"><span>${n} voix</span><span class="num">${pc} %</span></div><div style="margin-top:4px">${bar(pc, 'blue')}</div></div>` : ''}
+        ${canVote ? (mine ? '<p class="small" style="margin-top:auto;font-weight:700;color:var(--blue)">✓ Votre choix</p>' : `<button class="btn ${sc.monVote ? 'ghost' : 'primary'}" style="margin-top:auto" data-act="scvote" data-k="${esc(sc.id)}" data-v="${esc(pid)}">${sc.monVote ? 'Choisir plutôt ce projet' : 'Voter pour ce projet'}</button>`) : ''}
+        ${admin && sc.etat === 'clos' ? (sc.gagnant === pid ? '<button class="btn ghost" data-act="scwin" data-k="' + esc(sc.id) + '" data-v="">Annuler la désignation</button>' : `<button class="btn ghost" data-act="scwin" data-k="${esc(sc.id)}" data-v="${esc(pid)}">Désigner comme projet retenu</button>`) : ''}
+      </div>`; }).join('')}</div>
+    ${canVote && !admin ? `<p class="tiny muted" style="margin-top:12px">${ST.uid ? (S.me ? 'Une voix par membre. Vous pouvez changer votre choix jusqu\'à la clôture. Les résultats sont publiés à la clôture.' : '<a href="#inscription">Créez votre profil de membre</a> pour voter.') : '<a href="#connexion">Connectez-vous</a> pour voter : le vote est réservé aux membres inscrits.'}</p>` : ''}
+    ${admin ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;border-top:1px solid var(--line);padding-top:12px">${sc.etat !== 'clos' ? `<button class="btn ghost" data-act="scclose" data-v="${esc(sc.id)}">Clôturer maintenant</button>` : ''}<button class="del" data-act="scdel" data-v="${esc(sc.id)}">Supprimer ce vote</button>${sc.etat !== 'clos' ? '<span class="tiny muted">Résultats visibles par les administrateurs seulement jusqu\'à la clôture.</span>' : ''}</div>` : ''}
+  </article>`;
+}
+function votesSection(){
+  const recent = SCRUTINS.filter(s => s.etat !== 'clos' || s.gagnant || Date.now() - Date.parse(s.cloture) < 60 * 864e5);
+  return recent.length ? `<section id="vote" style="margin-top:28px;display:flex;flex-direction:column;gap:16px">${recent.map(s => scrutinCard(s)).join('')}</section>` : '';
+}
+function adVotes(){
+  const pick = PROJECTS.map(p => `<label class="opt"><input type="checkbox" name="scp" value="${esc(p.id)}"> ${esc(p.titre)}${p.exemple ? ' <span class="tiny muted">(exemple)</span>' : ''}</label>`).join('');
+  const d = new Date(Date.now() + 14 * 864e5), pad = n => String(n).padStart(2, '0');
+  return `<details data-k="sc-form" style="margin-bottom:22px"><summary class="btn primary" style="display:inline-flex;cursor:pointer">Ouvrir un nouveau vote</summary>
+    <form data-form="scrutin" class="panel" style="padding:22px;margin-top:12px;display:flex;flex-direction:column;gap:14px">
+      <label class="field">Titre<input id="scTitre" required maxlength="140" placeholder="ex. Quel projet la communauté soutient-elle au 1er trimestre 2027 ?"></label>
+      <label class="field">Présentation <span class="hint">facultatif</span><textarea id="scDesc" rows="2" maxlength="2000" placeholder="Ce qui sera donné au projet retenu, critères…"></textarea></label>
+      <fieldset style="border:none;padding:0;margin:0"><legend class="small" style="font-weight:600;margin-bottom:8px">Projets soumis au vote (2 à 12)</legend><div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:8px">${pick}</div></fieldset>
+      <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px">
+        <label class="field">Ouverture <span class="hint">vide = tout de suite</span><input id="scOuv" type="datetime-local"></label>
+        <label class="field">Clôture<input id="scClo" type="datetime-local" required value="${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T20:00"></label>
+      </div>
+      <label class="small" style="display:flex;gap:10px;align-items:flex-start"><input type="checkbox" id="scAnc" checked style="margin-top:4px"> <span>Réserver le vote aux membres inscrits avant l'ouverture<span class="muted" style="display:block">Évite les comptes créés exprès pour peser sur le résultat. Dans tous les cas, il faut un profil de membre, et une seule voix par compte.</span></span></label>
+      <button class="btn primary" type="submit" style="align-self:flex-start">Ouvrir le vote</button>
+    </form></details>
+    ${SCRUTINS.length ? `<div style="display:flex;flex-direction:column;gap:16px">${SCRUTINS.map(s => scrutinCard(s, true)).join('')}</div>` : adEmpty('Aucun vote pour l\'instant.', 'Ouvrez un vote sur une sélection de projets : les membres inscrits choisissent le prochain projet soutenu par la communauté. Il apparaît en haut de la page Projets et sur l\'accueil.')}`;
+}
+
 /* ---------- Accompagnement : rôles, rendez-vous de suivi, espace personnel ---------- */
 const PTYPE_CHIP = {porteur:['Porteur de projet','yellow'], accompagnateur:['Accompagnateur','green'], les_deux:['Porteur et accompagnateur','blue']};
 const ptypeChip = t => PTYPE_CHIP[t] ? `<span class="chip ${PTYPE_CHIP[t][1]}" style="font-size:12px;font-weight:600">${PTYPE_CHIP[t][0]}</span>` : '';
@@ -1085,8 +1171,8 @@ function renderActivites(){
 }
 
 /* ---------- Administration ---------- */
-const STATUTS = {approuve:['Approuvé','green'], refuse:['Refusé','red'], complements:['Compléments demandés','yellow'], verifie:['Vérifié','green'], masque:['Masqué','red'], accepte:['Acceptée','green'], decline:['Déclinée','red'], annule:['Décision annulée',''], virement_recu:['Virement reçu','green'], role_attribue:['Rôle attribué','green'], role_suspendu:['Rôle suspendu','yellow'], role_termine:['Rôle terminé',''], role_actif:['Rôle réactivé','green'], role_retire:['Rôle retiré','red']};
-const ACTION_LABEL = {approuve:'a approuvé', refuse:'a refusé', complements:'a demandé des compléments pour', verifie:'a vérifié', masque:'a masqué', accepte:'a accepté', decline:'a décliné', annule:'a annulé la décision sur', virement_recu:'a confirmé', role_attribue:'a attribué', role_suspendu:'a suspendu', role_termine:'a clôturé', role_actif:'a réactivé', role_retire:'a retiré'};
+const STATUTS = {approuve:['Approuvé','green'], refuse:['Refusé','red'], complements:['Compléments demandés','yellow'], verifie:['Vérifié','green'], masque:['Masqué','red'], accepte:['Acceptée','green'], decline:['Déclinée','red'], annule:['Décision annulée',''], virement_recu:['Virement reçu','green'], role_attribue:['Rôle attribué','green'], role_suspendu:['Rôle suspendu','yellow'], role_termine:['Rôle terminé',''], role_actif:['Rôle réactivé','green'], role_retire:['Rôle retiré','red'], vote_ouvert:['Vote ouvert','green'], vote_clos:['Vote clôturé',''], vote_gagnant:['Projet retenu','green'], vote_supprime:['Vote supprimé','red'], doc_retire:['Document retiré','red']};
+const ACTION_LABEL = {approuve:'a approuvé', refuse:'a refusé', complements:'a demandé des compléments pour', verifie:'a vérifié', masque:'a masqué', accepte:'a accepté', decline:'a décliné', annule:'a annulé la décision sur', virement_recu:'a confirmé', role_attribue:'a attribué', role_suspendu:'a suspendu', role_termine:'a clôturé', role_actif:'a réactivé', role_retire:'a retiré', vote_ouvert:'a ouvert', vote_clos:'a clôturé', vote_gagnant:'a désigné le projet retenu pour', vote_supprime:'a supprimé', doc_retire:'a retiré'};
 const METHOD_LABEL = {mm:'Mobile Money', cb:'Carte bancaire', paypal:'PayPal', vir:'Virement'};
 const DON_STATUT = {paye:['Payé','green'], en_attente:['En attente','yellow'], echec:['Échec','red'], demo:['Démo','']};
 const modOf = k => MOD[k] || null;
@@ -1100,7 +1186,7 @@ function adminQueues(){
   const events = EVENTS.filter(e => e.uid).map(e => ({...e, key:'event:' + e.id, at:e.start}));
   [subs, aides, profils, contenus, events].forEach(l => l.sort(desc));
   const todo = (l, done) => l.filter(x => !done.includes(modStatus(x.key)));
-  return {subs, aides, profils, contenus, events, todo:{events:todo(events, ['approuve','refuse','complements']), projets:todo(subs, ['approuve','refuse','complements']), aides:todo(aides, ['accepte','decline']), profils:todo(profils, ['verifie','masque']), contenus:todo(contenus, ['approuve','masque'])}};
+  return {subs, aides, profils, contenus, events, todo:{events:todo(events, ['approuve','refuse','complements']), projets:subs.filter(x => { const st = modStatus(x.key); if(st !== 'complements') return !['approuve','refuse'].includes(st); const m = modOf(x.key), last = [...(x.reponses || []), ...(x.docs || [])].map(r => r.at).sort().pop(); return last && m && last > m.at; }), aides:todo(aides, ['accepte','decline']), profils:todo(profils, ['verifie','masque']), contenus:todo(contenus, ['approuve','masque'])}};
 }
 function vAdmin(){
   if(!ST.admin) return `<div class="wrap page-head" style="padding-bottom:88px"><p class="eyebrow">Administration</p><h1>Accès réservé</h1><p class="lead muted">${ST.status === 'loading' ? 'Vérification de vos droits…' : "Cet espace est réservé aux administrateurs de la plateforme."}</p><a class="btn primary" style="margin-top:20px" href="${ST.uid ? '#accueil' : '#connexion'}">${ST.uid ? "Retour à l'accueil" : 'Se connecter'}</a></div>`;
@@ -1126,7 +1212,7 @@ function renderAdmin(){
   const notes = {}; document.querySelectorAll('#adBody textarea[id^="note-"]').forEach(t => notes[t.id] = t.value);
   const Q = adminQueues(), T = Q.todo;
   const pendingDons = (ADSTATS && ADSTATS.donsListe || []).filter(d => d.status === 'en_attente' && d.method === 'vir').length;
-  const tabs = [['bord','Tableau de bord',0],['projets','Projets soumis',T.projets.length],['aides',"Propositions d'aide",T.aides.length],['profils','Profils',T.profils.length],['contenus','Contenus',T.contenus.length],['evenements','Événements',T.events.length],['accomp','Accompagnement',((ADSTATS && ADSTATS.roles) || []).filter(r => r.suivi.etat === 'en_retard').length],['dons','Dons',pendingDons],['journal','Journal',0]];
+  const tabs = [['bord','Tableau de bord',0],['projets','Projets soumis',T.projets.length],['aides',"Propositions d'aide",T.aides.length],['profils','Profils',T.profils.length],['contenus','Contenus',T.contenus.length],['evenements','Événements',T.events.length],['votes','Votes',SCRUTINS.filter(s => s.etat === 'clos' && !s.gagnant).length],['accomp','Accompagnement',((ADSTATS && ADSTATS.roles) || []).filter(r => r.suivi.etat === 'en_retard').length],['dons','Dons',pendingDons],['journal','Journal',0]];
   $('#adTabs').innerHTML = tabs.map(([k,l,n]) => `<button class="tab" data-act="adtab" data-v="${k}" aria-pressed="${S.adtab === k}">${l}${n ? ` <span class="num" style="display:inline-block;min-width:22px;padding:0 6px;border-radius:99px;background:var(--yellow);color:var(--on-yellow);font-size:12px;font-weight:700">${n}</span>` : ''}</button>`).join('');
   const pick = (all, todo) => S.adfilter === 'todo' ? todo : all;
   let h = '';
@@ -1159,6 +1245,8 @@ function renderAdmin(){
       return `<article class="panel adcard"><div style="display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:flex-start"><div style="min-width:0"><p class="eyebrow">${esc(s.cat)} · ${esc(s.prov)}</p><h3 style="font-size:21px;margin-top:4px">${esc(s.titre)}</h3></div>${statutChip(s.key)}</div>
         <dl class="kv"><dt>Porteur</dt><dd>${esc(authorName(s.uid))}${c.email ? ` · <span style="user-select:all">${esc(c.email)}</span>` : ''}${c.tel ? ` · ${esc(c.tel)}` : ''}</dd><dt>Montant recherché</dt><dd class="num">${s.montant ? fcfa(s.montant) : 'non précisé'}</dd><dt>Compétences recherchées</dt><dd>${(s.skills || []).length ? s.skills.map(x => `<span class="chip blue">${esc(x)}</span>`).join(' ') : '—'}</dd><dt>Envoyé</dt><dd>${esc(when(s.at))}</dd></dl>
         <p style="white-space:pre-line;overflow-wrap:anywhere;background:var(--surface-2);border-radius:10px;padding:12px">${esc(s.desc)}</p>
+        ${(s.reponses || []).map(r => `<p style="white-space:pre-line;overflow-wrap:anywhere;border-left:4px solid var(--yellow);background:var(--yellow-soft);border-radius:10px;padding:12px"><span class="tiny muted" style="display:block;margin-bottom:4px">Réponse du porteur · ${esc(when(r.at))}</span>${esc(r.texte)}</p>`).join('')}
+        ${(s.docs || []).length ? `<div><p class="small" style="font-weight:700;margin-bottom:6px">Documents joints (${s.docs.length})</p>${docList(s.docs, true)}</div>` : ''}
         ${decisionLine(s.key)}
         ${adActions(s.key, [['approuve','Approuver et publier','primary'],['complements','Demander des compléments','ghost'],['refuse','Refuser','ghost']])}</article>`; }).join('')}</div>`
       : adEmpty(S.adfilter === 'todo' ? 'Aucun projet en attente.' : 'Aucun projet soumis.', 'Les projets proposés par les membres depuis la page Projets apparaissent ici. Une fois approuvés, ils sont publiés dans la liste des projets.'));
@@ -1209,6 +1297,7 @@ function renderAdmin(){
         ${S.evDetail === e.id ? `<tr><td colspan="7" style="background:var(--surface-2)">${evAdminDetail(e, x, z)}</td></tr>` : ''}`; }).join('')}</tbody></table></div>` : adEmpty('Aucun événement publié.', 'Les événements publiés et leurs statistiques apparaîtront ici.')}`;
   }
   if(S.adtab === 'accomp') h = adAccomp();
+  if(S.adtab === 'votes') h = adVotes();
   if(S.adtab === 'dons'){
     const list = (ADSTATS && ADSTATS.donsListe) || [];
     h = list.length ? `<div class="panel tbl"><table><thead><tr><th>Date</th><th>Projet</th><th>Montant</th><th>Moyen</th><th>Donateur</th><th>Statut</th><th><span class="sr">Action</span></th></tr></thead><tbody>${list.map(d => { const p = PROJECTS.find(x => x.id === d.project_id), st = DON_STATUT[d.status] || [d.status,''];
@@ -1253,6 +1342,8 @@ function describeKey(k){
   if(type === 'contrib'){ const c = S.contribs.find(x => x.id === id); return `une contribution${c ? ' de ' + esc(authorName(c.uid)) : ''}`; }
   if(type === 'lien'){ const l = S.news.find(x => x.id === id); return `un lien${l ? ' partagé par ' + esc(authorName(l.uid)) : ''}`; }
   if(type === 'don') return 'un virement';
+  if(type === 'doc') return 'un document de projet';
+  if(type === 'scrutin'){ const v = SCRUTINS.find(x => x.id === id); return `le vote « ${esc(v ? v.titre : 'supprimé')} »`; }
   if(type === 'role'){ const r = ((ADSTATS && ADSTATS.roles) || []).find(x => x.id === id); return r ? `le rôle de ${esc(roleLabel(r.role).toLowerCase())} de ${esc(r.nom)} sur « ${esc(r.projetTitre)} »` : 'un rôle retiré'; }
   if(type === 'event'){ const e = EVENTS.find(x => x.id === id); return `l'événement « ${esc(e ? e.titre : 'retiré')} »`; }
   return esc(k);
@@ -1320,7 +1411,7 @@ async function load(){
     try{
       const b = await api('GET', '/api/bootstrap');
       ST.uid = b.me ? b.me.id : null; ST.email = b.me ? b.me.email : ''; ST.admin = !!(b.me && b.me.role === 'admin');
-      PROJECTS = b.projects; EVENTS = b.events; EQUIPES = b.equipes || []; MEMBERS = b.members; ENG = b.engagements; MOD = b.moderation;
+      PROJECTS = b.projects; EVENTS = b.events; EQUIPES = b.equipes || []; SCRUTINS = b.scrutins || []; MEMBERS = b.members; ENG = b.engagements; MOD = b.moderation;
       S.contribs = b.contributions; S.news = b.links; S.names = b.names; S.myVotes = b.myVotes; S.evReg = b.evReg; S.mySubs = b.mySubs;
       S.me = b.profile; S.myContact = b.contact;
       S.espace = ST.uid ? await api('GET', '/api/espace').catch(() => S.espace) : null;
@@ -1351,12 +1442,12 @@ function setChrome(){
   $('#hJoin').setAttribute('href', ST.uid ? '#compte' : '#inscription');
 }
 /* Garde les saisies non envoyées et les volets ouverts quand la page est redessinée */
-const DIRTY = new Set();
+const DIRTY = new Set(), TOGGLED = new Map();
+document.addEventListener('click', e => { const sm = e.target.closest && e.target.closest('details[data-k] > summary'); if(sm){ const d = sm.parentElement; setTimeout(() => TOGGLED.set(d.dataset.k, d.open), 0); } });
 function preserve(fn){
   const vals = {}; DIRTY.forEach(id => { const el = document.getElementById(id); if(el) vals[id] = el.value; });
-  const open = [...document.querySelectorAll('details[data-k]')].map(d => [d.dataset.k, d.open]);
   fn();
-  open.forEach(([k, o]) => { const d = document.querySelector(`details[data-k="${CSS.escape(k)}"]`); if(d) d.open = o; });
+  TOGGLED.forEach((o, k) => { const d = document.querySelector(`details[data-k="${CSS.escape(k)}"]`); if(d) d.open = o; });
   Object.entries(vals).forEach(([id, v]) => { const el = document.getElementById(id); if(el) el.value = v; });
 }
 /* Met à jour la page affichée sans effacer une saisie en cours */
@@ -1370,11 +1461,11 @@ function refreshAll(){
   if(h === 'mediatheque') renderMedia();
   if(h === 'activites') renderActivites();
   if(h === 'admin' && !typing) preserve(renderAdmin);
-  if(h === 'projets'){ renderPList(); renderMySubs(); }
+  if(h === 'projets'){ if($('#votesBox')) $('#votesBox').innerHTML = votesSection(); renderPList(); if(!typing) preserve(renderMySubs); }
   if(h.startsWith('projet-')){
     const p = PROJECTS.find(x => x.id === h.slice(7));
     if(!$('#fundBox')){ if(!typing) route(true); }
-    else if(p){ $('#pColl').textContent = fcfa(p.collecte); $('#pDon').textContent = p.donateurs; $('#pBar').innerHTML = bar(pct(p)); $('#pAcc').textContent = accCount(p); $('#accList').innerHTML = accListHTML(p); if($('#equipe')) $('#equipe').innerHTML = equipeHTML(p); }
+    else if(p){ $('#pColl').textContent = fcfa(p.collecte); $('#pDon').textContent = p.donateurs; $('#pBar').innerHTML = bar(pct(p)); $('#pAcc').textContent = accCount(p); $('#accList').innerHTML = accListHTML(p); if($('#equipe')) $('#equipe').innerHTML = equipeHTML(p); if($('#docsBox')) $('#docsBox').innerHTML = docsBoxHTML(p); }
   }
   if(['inscription','connexion'].includes(h) && !S.insTouched && !typing) route(true);
   if(h === 'compte' && !typing){ const y = window.scrollY; preserve(() => route(true)); window.scrollTo(0, y); }
@@ -1393,7 +1484,7 @@ function route(keepScroll){
   else if(h.startsWith('evenement-')){ v = 'evenements'; html = vEvenement(h.slice(10)); }
   else if(!VIEWS[h]){ v = 'accueil'; html = vAccueil(); }
   else html = VIEWS[h]();
-  if(current !== h){ DIRTY.clear(); S.insTouched = false; if(S.photoDraft && S.photoDraft.url) URL.revokeObjectURL(S.photoDraft.url); S.photoDraft = undefined; }
+  if(current !== h){ DIRTY.clear(); TOGGLED.clear(); S.insTouched = false; if(S.photoDraft && S.photoDraft.url) URL.revokeObjectURL(S.photoDraft.url); S.photoDraft = undefined; }
   const changed = current !== h;
   current = h;
   $('#app').innerHTML = html;
@@ -1436,6 +1527,12 @@ document.addEventListener('click', e => {
       S.mode = v;
       if($('#fDon')){ e.preventDefault(); $('#fDon').hidden = v!=='don'; $('#fAcc').hidden = v!=='acc'; $('#contribOk').hidden = true; document.querySelectorAll('.seg button').forEach(b => b.setAttribute('aria-selected', b.dataset.v===v)); }
       break;
+    case 'vote': if(location.hash==='#projets'){ e.preventDefault(); const el = $('#vote'); if(el) el.scrollIntoView({behavior:'smooth'}); } else pendingScroll = 'vote'; break;
+    case 'scvote': if(writable()){ if(!S.me){ toast('Créez votre profil de membre pour voter.'); S.afterLogin = '#projets'; location.hash = '#inscription'; break; } act(() => api('POST', `/api/scrutins/${encodeURIComponent(t.dataset.k)}/vote`, { projet:v }), 'Votre vote est enregistré. Vous pouvez le changer jusqu\'à la clôture.'); } break;
+    case 'scclose': if(confirmInline('sc' + v, 'Cliquez une seconde fois pour clôturer le vote maintenant.')) act(() => api('PUT', '/api/admin/scrutins/' + encodeURIComponent(v), { action:'cloturer' }), 'Vote clôturé : les résultats sont publics.'); break;
+    case 'scwin': act(() => api('PUT', '/api/admin/scrutins/' + encodeURIComponent(t.dataset.k), { gagnant:v }), v ? 'Projet retenu : il est mis en avant sur le site.' : 'Désignation annulée.'); break;
+    case 'scdel': if(confirmInline('scd' + v, 'Cliquez une seconde fois pour supprimer ce vote et toutes ses voix.')) act(() => api('DELETE', '/api/admin/scrutins/' + encodeURIComponent(v)), 'Vote supprimé.'); break;
+    case 'docdel': if(confirmInline('doc' + v, 'Cliquez une seconde fois pour retirer ce document.')) act(() => api('DELETE', '/api/documents/' + encodeURIComponent(v)), 'Document retiré.'); break;
     case 'propose': if(location.hash==='#projets'){ e.preventDefault(); $('#proposer').scrollIntoView({behavior:'smooth'}); } else pendingScroll = 'proposer'; break;
     case 'mtab': S.mtab = v; if($('#mediaMain')){ document.querySelectorAll('[data-act="mtab"]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v===v)); renderMedia(); } break;
     case 'vote': {
@@ -1558,13 +1655,43 @@ document.addEventListener('submit', async e => {
     busy(false);
   }
   if(f.id==='fIns') saveProfile(f);
+  if(f.dataset.form === 'subrep'){
+    const k = f.dataset.id, txt = $('#srTxt-' + k).value.trim(), files = [...$('#srFiles-' + k).files];
+    if(!txt && !files.length){ toast('Écrivez une réponse ou joignez au moins un document.'); return; }
+    busy(true);
+    try{
+      const n = files.length ? await uploadDocs('c-' + k, files) : 0;
+      if(txt) await api('POST', `/api/submissions/${encodeURIComponent(k)}/reponse`, { texte:txt });
+      f.querySelectorAll('[id]').forEach(el => DIRTY.delete(el.id)); f.reset();
+      await load(); toast(`Réponse envoyée à l'équipe${n ? ` avec ${n} document${n > 1 ? 's' : ''}` : ''}.`);
+    }catch(err){ toast(errMsg(err)); await load(); }
+    busy(false);
+  }
+  if(f.dataset.form === 'docs'){
+    const files = [...f.querySelector('input[type=file]').files];
+    busy(true);
+    try{ const n = await uploadDocs(f.dataset.pid, files); f.reset(); await load(); if(n) toast(`${n} document${n > 1 ? 's' : ''} ajouté${n > 1 ? 's' : ''}.`); }
+    catch(err){ toast(errMsg(err)); }
+    busy(false);
+  }
+  if(f.dataset.form === 'scrutin'){
+    const projets = [...f.querySelectorAll('input[name="scp"]:checked')].map(i => i.value);
+    if(projets.length < 2){ toast('Choisissez au moins 2 projets.'); return; }
+    const ouv = $('#scOuv').value ? new Date($('#scOuv').value) : null, clo = new Date($('#scClo').value);
+    busy(true);
+    try{
+      await api('POST', '/api/admin/scrutins', { titre:$('#scTitre').value, desc:$('#scDesc').value, projets, ouverture: ouv ? ouv.toISOString() : '', cloture: isNaN(clo) ? '' : clo.toISOString(), anciens:$('#scAnc').checked });
+      f.querySelectorAll('[id]').forEach(el => DIRTY.delete(el.id)); const d = f.closest('details'); if(d){ d.open = false; if(d.dataset.k) TOGGLED.set(d.dataset.k, false); }
+      await load(); toast('Vote ouvert. Il apparaît en haut de la page Projets et sur l\'accueil.');
+    }catch(err){ toast(errMsg(err)); busy(false); }
+  }
   const clearDirty = () => f.querySelectorAll('[id]').forEach(el => DIRTY.delete(el.id));
   if(f.dataset.form === 'role'){
     busy(true);
     try{
       await api('POST', '/api/admin/roles', { projet:$('#rlProjet').value, uid:$('#rlUid').value, role:$('#rlRole').value, benef:$('#rlBenef').value, mission:$('#rlMission').value,
         frequence:$('#rlFreq').value, montant:$('#rlMont').value, debut:$('#rlDebut').value, fin:$('#rlFin').value, engagement:(S.roleDraft && S.roleDraft.engagement) || '' });
-      clearDirty(); S.roleDraft = null; const d = f.closest('details'); if(d) d.open = false;
+      clearDirty(); S.roleDraft = null; const d = f.closest('details'); if(d){ d.open = false; if(d.dataset.k) TOGGLED.set(d.dataset.k, false); }
       await load(); toast('Rôle attribué. Le membre le retrouve dans « Mon espace ».');
     }catch(err){ toast(errMsg(err)); busy(false); }
   }
@@ -1574,14 +1701,14 @@ document.addEventListener('submit', async e => {
     busy(true);
     try{
       const r = await api('POST', `/api/roles/${encodeURIComponent(k)}/suivis`, { start:start.toISOString(), duree:+$('#svd-' + k).value, format:$('#svf-' + k).value, objet:$('#svo-' + k).value, lien:$('#svl-' + k).value.trim(), cr:$('#svc-' + k).value });
-      clearDirty(); const d = f.closest('details'); if(d) d.open = false;
+      clearDirty(); const d = f.closest('details'); if(d){ d.open = false; if(d.dataset.k) TOGGLED.set(d.dataset.k, false); }
       await load(); toast(start.getTime() < Date.now() - 3600e3 ? 'Échange enregistré comme tenu.' : "Rendez-vous enregistré. L'autre participant est prévenu.");
     }catch(err){ toast(errMsg(err)); busy(false); }
   }
   if(f.dataset.form === 'cr'){
     const k = f.dataset.id;
     busy(true);
-    try{ await api('PUT', '/api/suivis/' + encodeURIComponent(k), { statut:$('#crst-' + k).value, cr:$('#crtx-' + k).value }); clearDirty(); const d = f.closest('details'); if(d) d.open = false; await load(); toast('Rendez-vous mis à jour.'); }
+    try{ await api('PUT', '/api/suivis/' + encodeURIComponent(k), { statut:$('#crst-' + k).value, cr:$('#crtx-' + k).value }); clearDirty(); const d = f.closest('details'); if(d){ d.open = false; if(d.dataset.k) TOGGLED.set(d.dataset.k, false); } await load(); toast('Rendez-vous mis à jour.'); }
     catch(err){ toast(errMsg(err)); busy(false); }
   }
   if(f.id==='fContrib'){

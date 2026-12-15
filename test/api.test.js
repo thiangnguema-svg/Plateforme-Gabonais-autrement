@@ -377,3 +377,71 @@ test('rôles sur un projet, mise en relation mentor-bénéficiaire, rendez-vous 
   assert.equal((await a('DELETE', `/api/admin/roles/${d.body.id}`)).status, 200);
   assert.equal((await autre('GET', '/api/espace')).body.roles.length, 0);
 });
+
+test('compléments : réponse du porteur avec documents, publiés avec le projet', async () => {
+  const a = client(), p = client(), x = client();
+  if ((await a('POST', '/api/auth/login', { email: 'admin@exemple.ga', password: PWD })).status !== 200) await a('POST', '/api/auth/register', { email: 'admin@exemple.ga', password: PWD });
+  await p('POST', '/api/auth/register', { email: 'd-porteur@exemple.ga', password: PWD });
+  await p('PUT', '/api/profile', { ...PROFILE, nom: 'Paul Porteur', type: 'porteur' });
+  await x('POST', '/api/auth/register', { email: 'd-autre@exemple.ga', password: PWD });
+  const sub = (await p('POST', '/api/submissions', { titre: 'Forage solidaire', desc: 'Un forage pour le village', montant: 2000000 })).body.id;
+  await a('POST', '/api/admin/moderation', { key: 'projet:' + sub, statut: 'complements', note: 'Joignez le devis' });
+  const pdf = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF');
+  const up = (c, pid, buf, nom) => c('POST', `/api/projets/${pid}/documents?nom=${encodeURIComponent(nom)}&titre=${encodeURIComponent('Devis du foreur')}`, buf, { 'Content-Type': 'application/pdf' });
+  assert.equal((await up(x, 'c-' + sub, pdf, 'devis.pdf')).status, 403);
+  assert.equal((await up(p, 'c-' + sub, Buffer.from('<html><script>alert(1)</script>'), 'devis.pdf')).status, 415);
+  const d = await up(p, 'c-' + sub, pdf, 'devis.pdf');
+  assert.equal(d.status, 201);
+  assert.equal((await p('POST', `/api/submissions/${sub}/reponse`, { texte: 'Voici le devis demandé.' })).status, 201);
+  assert.equal((await x('POST', `/api/submissions/${sub}/reponse`, { texte: 'pirate' })).status, 404);
+  // Avant publication : visible du porteur et de l'admin, pas du public
+  assert.equal((await client()('GET', '/api/documents/' + d.body.id)).status, 404);
+  assert.equal((await p('GET', '/api/documents/' + d.body.id)).status, 200);
+  const mine = (await p('GET', '/api/bootstrap')).body.mySubs.find(s => s.id === sub);
+  assert.equal(mine.docs.length, 1); assert.equal(mine.reponses[0].texte, 'Voici le devis demandé.');
+  const adm = (await a('GET', '/api/admin')).body.subs.find(s => s.id === sub);
+  assert.equal(adm.docs[0].titre, 'Devis du foreur'); assert.equal(adm.reponses.length, 1);
+  // Après approbation : document public sur la fiche du projet
+  await a('POST', '/api/admin/moderation', { key: 'projet:' + sub, statut: 'approuve' });
+  const proj = (await client()('GET', '/api/bootstrap')).body.projects.find(x => x.id === 'c-' + sub);
+  assert.equal(proj.docs[0].nom, 'devis.pdf');
+  const r = await fetch(base + '/api/documents/' + d.body.id);
+  assert.equal(r.status, 200); assert.equal(r.headers.get('content-type'), 'application/pdf'); assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
+  // L'équipe peut documenter un projet existant ; un autre membre ne peut rien supprimer
+  assert.equal((await up(a, 'mbolo-savoir', pdf, 'statuts.pdf')).status, 201);
+  assert.equal((await x('DELETE', '/api/documents/' + d.body.id)).status, 404);
+  assert.equal((await p('DELETE', '/api/documents/' + d.body.id)).status, 200);
+});
+
+test('vote de la communauté sur une sélection de projets', async () => {
+  const a = client(), m1 = client(), m2 = client(), sansProfil = client();
+  if ((await a('POST', '/api/auth/login', { email: 'admin@exemple.ga', password: PWD })).status !== 200) await a('POST', '/api/auth/register', { email: 'admin@exemple.ga', password: PWD });
+  for (const [c, mail] of [[m1, 'v-un@exemple.ga'], [m2, 'v-deux@exemple.ga']]) { await c('POST', '/api/auth/register', { email: mail, password: PWD }); await c('PUT', '/api/profile', { ...PROFILE, type: 'accompagnateur' }); }
+  await sansProfil('POST', '/api/auth/register', { email: 'v-trois@exemple.ga', password: PWD });
+  const cloture = new Date(Date.now() + 7 * 864e5).toISOString();
+  assert.equal((await m1('POST', '/api/admin/scrutins', { titre: 'x', projets: ['manioc', 'biblio'], cloture })).status, 403);
+  assert.equal((await a('POST', '/api/admin/scrutins', { titre: 'Prochain projet', projets: ['manioc'], cloture })).status, 400);
+  const sc = await a('POST', '/api/admin/scrutins', { titre: 'Prochain projet soutenu', desc: 'Choisissez', projets: ['manioc', 'biblio', 'api'], cloture, anciens: true });
+  assert.equal(sc.status, 201);
+  const id = sc.body.id;
+  // Membre avec profil : vote, peut changer d'avis ; résultats cachés au public pendant le vote
+  assert.equal((await m1('POST', `/api/scrutins/${id}/vote`, { projet: 'inconnu' })).status, 400);
+  assert.equal((await m1('POST', `/api/scrutins/${id}/vote`, { projet: 'manioc' })).status, 200);
+  assert.equal((await m1('POST', `/api/scrutins/${id}/vote`, { projet: 'biblio' })).status, 200);
+  assert.equal((await m2('POST', `/api/scrutins/${id}/vote`, { projet: 'biblio' })).status, 200);
+  assert.equal((await sansProfil('POST', `/api/scrutins/${id}/vote`, { projet: 'biblio' })).status, 409);
+  assert.equal((await client()('POST', `/api/scrutins/${id}/vote`, { projet: 'biblio' })).status, 401);
+  let pub = (await m1('GET', '/api/bootstrap')).body.scrutins.find(s => s.id === id);
+  assert.equal(pub.etat, 'ouvert'); assert.equal(pub.participants, 2); assert.equal(pub.resultats, null); assert.equal(pub.monVote, 'biblio');
+  assert.equal((await a('GET', '/api/bootstrap')).body.scrutins.find(s => s.id === id).resultats.biblio, 2);
+  // Inscrit après l'ouverture : refusé
+  const tard = client(); await tard('POST', '/api/auth/register', { email: 'v-tard@exemple.ga', password: PWD }); await tard('PUT', '/api/profile', PROFILE);
+  assert.equal((await tard('POST', `/api/scrutins/${id}/vote`, { projet: 'biblio' })).status, 403);
+  // Clôture, résultats publics, projet retenu
+  assert.equal((await a('PUT', `/api/admin/scrutins/${id}`, { gagnant: 'biblio' })).status, 409);
+  assert.equal((await a('PUT', `/api/admin/scrutins/${id}`, { action: 'cloturer' })).status, 200);
+  assert.equal((await m2('POST', `/api/scrutins/${id}/vote`, { projet: 'manioc' })).status, 409);
+  assert.equal((await a('PUT', `/api/admin/scrutins/${id}`, { gagnant: 'biblio' })).status, 200);
+  pub = (await client()('GET', '/api/bootstrap')).body.scrutins.find(s => s.id === id);
+  assert.equal(pub.etat, 'clos'); assert.deepEqual(pub.resultats, { manioc: 0, biblio: 2, api: 0 }); assert.equal(pub.gagnant, 'biblio');
+});
